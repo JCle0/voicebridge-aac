@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>VoiceBridge AAC</title>
   <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <meta name="theme-color" content="#1e293b" />
   <style>
     :root {
       --bg: #0f172a;
@@ -63,6 +65,7 @@
       pointer-events: none; z-index: 9999; display: none;
     }
     body.gaze-active #gazePointer { display: block; }
+    #gazePointer.gaze-lost { opacity: 0.25; }
 
     /* Dwell Progress Overlay */
     .dwell-target { position: relative; overflow: hidden; }
@@ -70,7 +73,7 @@
       content: ''; position: absolute; left: 0; bottom: 0;
       height: 100%; width: calc(var(--dwell, 0) * 1%);
       background: rgba(56, 189, 248, 0.28);
-      border-right: 4px solid var(--accent);
+      border-right: min(4px, calc(var(--dwell, 0) * 1px)) solid var(--accent);
       pointer-events: none; transition: width 0.04s linear;
     }
 
@@ -126,8 +129,19 @@
     .btn-lock.unlocked { background: var(--yellow); color: #000; }
 
     /* Edit-Mode Top Bar Buttons */
-    #iotHubBtn, #syncBtn { display: none; }
-    body.edit-mode #iotHubBtn, body.edit-mode #syncBtn { display: flex !important; }
+    #iotHubBtn, #syncBtn, #gazeBtn, #twoChoiceBtn, #sentenceToggleBtn, #sizeBtn { display: none; }
+    body.edit-mode :is(#iotHubBtn, #syncBtn, #gazeBtn, #twoChoiceBtn, #sentenceToggleBtn, #sizeBtn) { display: flex; }
+    .btn-talk { background: var(--green); color: #052e16; font-size: 1.05rem; padding: 0 20px; }
+
+    /* Buttons that only work when held down fill up while pressed */
+    #lockBtn, .talk-bar button { position: relative; overflow: hidden; touch-action: none; }
+    #lockBtn::after, .talk-bar button::after {
+      content: ''; position: absolute; inset: 0; background: rgba(255,255,255,0.4);
+      transform: scaleX(0); transform-origin: left; pointer-events: none;
+    }
+    #lockBtn.holding::after, .talk-bar button.holding::after {
+      transform: scaleX(1); transition: transform var(--hold-ms, 1s) linear;
+    }
     .btn-hub { background: var(--orange); color: #fff; }
 
     /* Context Category Tabs */
@@ -176,7 +190,7 @@
     }
 
     /* NEW: 2-Choice Split-Screen Mode Layout */
-    body.two-choice-mode .board-grid {
+    body.two-choice-mode:not(.edit-mode) .board-grid {
       grid-template-columns: 1fr 1fr;
       grid-template-rows: 1fr;
       grid-auto-rows: 1fr;
@@ -184,18 +198,18 @@
       padding: 16px;
       overflow: hidden;
     }
-    body.two-choice-mode .tile {
+    body.two-choice-mode:not(.edit-mode) .tile {
       height: 100%;
       min-height: 0;
       border-width: 6px;
       border-radius: 24px;
     }
-    body.two-choice-mode .tile-visual {
+    body.two-choice-mode:not(.edit-mode) .tile-visual {
       font-size: clamp(4.2rem, 12vw, 6.8rem);
       max-height: 150px;
       margin-bottom: 14px;
     }
-    body.two-choice-mode .tile-label {
+    body.two-choice-mode:not(.edit-mode) .tile-label {
       font-size: clamp(1.45rem, 4.2vw, 2.3rem);
     }
 
@@ -205,7 +219,7 @@
       gap: 12px; padding: 10px 16px; background: var(--panel);
       border-top: 2px solid #334155; flex-shrink: 0;
     }
-    body.two-choice-mode #twoChoiceNav {
+    body.two-choice-mode:not(.edit-mode) #twoChoiceNav {
       display: flex;
     }
     .pair-nav-btn {
@@ -367,6 +381,87 @@
       border: 3px solid #fff; box-shadow: 0 4px 18px rgba(0,0,0,0.6);
       z-index: 5020; cursor: pointer; white-space: nowrap;
     }
+
+    /* Talk mode: setting up a question */
+    .talk-modal { max-width: 640px; }
+    .talk-modal .modal-actions {
+      position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px;
+      background: var(--panel); border-top: 1px solid #334155; z-index: 2;
+    }
+    .talk-hint { margin: 0; color: #cbd5e1; font-size: 0.95rem; }
+    .talk-yesno {
+      min-height: 72px; border: none; border-radius: 14px; background: var(--green); color: #052e16;
+      font-size: 1.4rem; font-weight: 800; cursor: pointer;
+    }
+    #talkRecent { display: none; flex-wrap: wrap; gap: 8px; }
+    .talk-recent-btn {
+      padding: 10px 14px; border-radius: 10px; border: 2px solid #475569; background: #0f172a;
+      color: #fff; font-size: 0.95rem; font-weight: 700; cursor: pointer;
+    }
+    #talkSlots { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+    .talk-slot {
+      flex: 1; min-width: 0; min-height: 52px; border-radius: 12px; border: 2px dashed #64748b; background: none;
+      color: #94a3b8; font-size: 1rem; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .talk-slot.filled { border-style: solid; border-width: 3px; color: #fff; cursor: pointer; }
+    #talkPicker {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px;
+      max-height: 34dvh; overflow-y: auto; padding: 2px;
+    }
+    .talk-pick {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+      min-height: 84px; padding: 8px 4px; border-radius: 12px; border: 3px solid #334155;
+      background: #0f172a; color: #fff; font-size: 0.85rem; font-weight: 700; cursor: pointer;
+    }
+    .talk-pick.picked { border-color: var(--green); background: #14532d; }
+    .talk-pick-visual { font-size: 1.7rem; line-height: 1; max-width: 44px; max-height: 36px; object-fit: contain; pointer-events: none; }
+    .talk-photo-btn {
+      padding: 10px 12px; border-radius: 8px; border: 1px solid #64748b; background: #0f172a;
+      color: #cbd5e1; font-size: 0.9rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    .talk-photo-btn.has-photo { border-color: var(--green); color: #fff; }
+    .talk-settings summary { cursor: pointer; font-weight: 700; color: #cbd5e1; padding: 4px 0; }
+    .talk-settings[open] { display: flex; flex-direction: column; }
+    .talk-settings .field { margin-top: 10px; }
+    #talkWord, #tileLabel { user-select: text; -webkit-user-select: text; }
+    #talkStartBtn:disabled { opacity: 0.4; cursor: default; }
+
+    /* Talk mode: what the child sees */
+    #talkScreen {
+      position: fixed; inset: 0; z-index: 3000; background: #0b1120; display: none; flex-direction: column;
+      touch-action: none; overscroll-behavior: none;
+    }
+    #talkScreen.open { display: flex; }
+    .talk-bar { display: flex; justify-content: center; gap: 12px; padding: 8px; flex-shrink: 0; }
+    .talk-bar button {
+      height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid #475569;
+      background: #1e293b; color: #cbd5e1; font-size: 0.9rem; font-weight: 700;
+    }
+    #talkAgainBtn { display: none; }
+    .answered #talkAgainBtn { display: block; }
+    #talkChoices { flex: 1; min-height: 0; display: flex; gap: 5vmin; padding: 0 3vmin 3vmin; }
+    .talk-choice {
+      flex: 1 1 0; min-width: 0; min-height: 0; position: relative; overflow: hidden;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3vmin;
+      border: 10px solid var(--choice-color); border-radius: 36px; background: #1e293b; color: #fff;
+      padding: 2vmin;
+    }
+    .talk-choice::after {
+      content: ''; position: absolute; left: 0; right: 0; bottom: 0; top: auto; width: 100%; border: none;
+      height: calc(var(--dwell, 0) * 1%); background: var(--choice-color); opacity: 0.45; pointer-events: none; transition: none;
+    }
+    .talk-choice > * { position: relative; z-index: 1; pointer-events: none; }
+    .talk-choice-visual { font-size: clamp(6rem, 34vmin, 18rem); line-height: 1.05; }
+    img.talk-choice-visual { min-height: 0; max-width: 100%; max-height: 68%; object-fit: contain; border-radius: 20px; }
+    .talk-choice-label { font-size: clamp(2rem, 9vmin, 5.5rem); font-weight: 900; line-height: 1.05; text-align: center; overflow-wrap: anywhere; }
+    .talk-choice.lit { border-color: #fff; background: #334155; }
+    .scan .talk-choice:not(.lit) { opacity: 0.35; }
+    .answered .talk-choice { opacity: 1; }
+    .answered .talk-choice:not(.chosen) { display: none; }
+    .answered .talk-choice.chosen { background: #fff; border-width: 22px; color: #0b1120; }
+    @media (orientation: portrait) { #talkChoices { flex-direction: column; } }
+
     @keyframes targetBounce {
       0%, 100% { transform: translate(-50%, -50%) scale(1); }
       50% { transform: translate(-50%, -50%) scale(1.12); }
@@ -391,16 +486,17 @@
   <div class="top-bar">
     <div class="top-row-controls">
       <div class="control-group">
+        <button id="talkBtn" class="action-btn btn-talk" onclick="openTalkSetup()">🗣️ Talk</button>
         <button id="gazeBtn" class="action-btn btn-gaze" onclick="openGazeModal()">👁️ Gaze: OFF</button>
         <button id="centerBtn" class="action-btn btn-center" onclick="quickCenterGaze()" title="Shortcut: Spacebar">🎯 Center</button>
         <button id="twoChoiceBtn" class="action-btn btn-two-choice" onclick="toggleTwoChoiceMode()">⚖️ 2-Choice: OFF</button>
         <button id="sentenceToggleBtn" class="action-btn btn-sentence" onclick="toggleSentenceBar()">💬 Sentence: OFF</button>
       </div>
       <div class="control-group">
-        <button class="action-btn" onclick="cycleTileSize()">📐 Size</button>
+        <button id="sizeBtn" class="action-btn" onclick="cycleTileSize()">📐 Size</button>
         <button id="iotHubBtn" class="action-btn btn-hub" onclick="openSmartHubModal()">💡 Smart Home & Pager</button>
         <button id="syncBtn" class="action-btn" onclick="openSyncModal()">💾 Backup</button>
-        <button id="lockBtn" class="action-btn btn-lock" onclick="toggleEditMode()">🔒 Locked</button>
+        <button id="lockBtn" class="action-btn btn-lock">🔒 Hold to Unlock</button>
       </div>
     </div>
 
@@ -423,6 +519,65 @@
     <button class="pair-nav-btn dwell-target" onclick="stepTwoChoicePair(-1)">⏮️ Previous 2</button>
     <span id="pairIndicator">Pair 1 of 3</span>
     <button class="pair-nav-btn dwell-target" onclick="stepTwoChoicePair(1)">⏭️ Next 2 Choices</button>
+  </div>
+
+  <!-- Talk Mode: set up a question -->
+  <div id="talkSetup" class="modal-backdrop">
+    <div class="modal talk-modal">
+      <h2>🗣️ Ask a question</h2>
+      <p class="talk-hint">Ask it out loud, then hold the screen where your child can reach it.</p>
+      <button class="talk-yesno" onclick="startTalk(yesNoChoices())">Yes or No</button>
+      <div id="talkRecent"></div>
+      <div class="section-box">
+        <h3>Or offer two choices</h3>
+        <div id="talkSlots"></div>
+        <div id="talkPicker"></div>
+        <div class="rec-row">
+          <div class="field" style="flex:1; min-width:90px;">
+            <input type="text" id="talkWord" placeholder="Or type a word" aria-label="Type a choice" maxlength="40" />
+          </div>
+          <label id="talkPhotoLabel" class="talk-photo-btn">
+            <span id="talkPhotoText">📷 Photo</span>
+            <input type="file" id="talkPhoto" accept="image/*" hidden onchange="updateTalkPhotoLabel()" />
+          </label>
+          <button class="action-btn" onclick="addTalkWord()">Add</button>
+        </div>
+      </div>
+      <details class="talk-settings">
+        <summary>How they answer: <span id="talkStyleNow">touch a side</span></summary>
+        <div class="field">
+          <label for="talkStyleSelect">Answer by</label>
+          <select id="talkStyleSelect" onchange="saveTalkSettings()">
+            <option value="touch">Touching a side of the screen</option>
+            <option value="scan">One big button (choices take turns, any touch picks)</option>
+          </select>
+        </div>
+        <div class="field" id="talkHoldField">
+          <label for="talkHoldSlider">Touch time needed: <span id="talkHoldVal"></span></label>
+          <input type="range" id="talkHoldSlider" min="0" max="2000" step="100" oninput="saveTalkSettings()" />
+        </div>
+        <div class="field" id="talkScanField">
+          <label for="talkScanSlider">Time on each choice: <span id="talkScanVal"></span></label>
+          <input type="range" id="talkScanSlider" min="1500" max="8000" step="500" oninput="saveTalkSettings()" />
+        </div>
+        <div class="invert-row">
+          <label><input type="checkbox" id="talkReadCheck" onchange="saveTalkSettings()" /> Say the choices out loud</label>
+        </div>
+      </details>
+      <div class="modal-actions">
+        <button class="action-btn" onclick="closeTalkSetup()">Close</button>
+        <button id="talkStartBtn" class="action-btn btn-speak" style="height:42px;" onclick="startTalk([...talkPicks])" disabled>Show choices</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Talk Mode: what the child sees -->
+  <div id="talkScreen">
+    <div class="talk-bar">
+      <button id="talkAgainBtn">Hold: ask again</button>
+      <button id="talkDoneBtn">Hold: new question</button>
+    </div>
+    <div id="talkChoices"></div>
   </div>
 
   <!-- Add / Edit Tile Modal (With Board Jump, Family Pager & Smart Home Controls) -->
@@ -605,19 +760,22 @@
       <div class="section-box" style="border-color: var(--pink);">
         <h3 style="color: #f9a8d4;">1. 📲 Family Phone Pager (Instant Push Alerts)</h3>
         <span style="font-size:0.82rem; color:#cbd5e1; line-height:1.35;">
-          Get an instant notification on your Pixel or iPhone whenever he presses <b>Help Me</b>, <b>Page Mom &amp; Dad</b>, or any tile you mark with 📲.
+          Get a notification on your Android phone or iPhone whenever your child presses <b>Help Me</b>, <b>Page Mom &amp; Dad</b>, or any tile you mark with 📲.
         </span>
         <div class="rec-row">
           <div class="field" style="flex:1;">
             <label>Your Secret Family Pager Channel (ntfy.sh)</label>
-            <input type="text" id="hubPagerTopic" placeholder="e.g., authement-voicebridge-77" />
+            <input type="text" id="hubPagerTopic" placeholder="vb-xxxx-xxxx-xxxx" />
           </div>
           <button class="action-btn" style="margin-top:18px; background:var(--pink);" onclick="sendTestPage()">🔔 Test Alert</button>
         </div>
         <span style="font-size:0.78rem; color:#94a3b8; line-height:1.35;">
           <b>How to receive on your phone (takes 20 seconds, no account needed):</b><br/>
           1. Install the free <b>ntfy</b> app from Google Play or the App Store.<br/>
-          2. Open <b>ntfy</b>, tap <b>+</b>, and type the exact Channel name shown above!
+          2. Open <b>ntfy</b>, tap <b>+</b>, and type the exact Channel name shown above!<br/>
+          <b>Keep the name private.</b> Anyone who has it can read the alerts.
+          <button type="button" class="btn-small-reset" style="padding:4px 8px;" onclick="newPagerTopic()">Make a new channel name</button><br/>
+          Alerts need internet on both devices and can arrive late, so do not use this as an emergency alarm.
         </span>
       </div>
 
@@ -699,6 +857,13 @@
                oninput="document.getElementById('smoothVal').textContent = this.value" />
       </div>
       <div class="field">
+        <label>Calibration</label>
+        <select id="calibSteadySelect">
+          <option value="relaxed">Relaxed (for unsteady or jerky eyes)</option>
+          <option value="steady">Strict (for steady eyes)</option>
+        </select>
+      </div>
+      <div class="field">
         <label>Dwell Hold Time: <span id="dwellTimeVal">1.1</span> seconds</label>
         <input type="range" id="dwellTimeSlider" min="400" max="2500" step="100" value="1100"
                oninput="document.getElementById('dwellTimeVal').textContent = (this.value/1000).toFixed(1)" />
@@ -746,6 +911,7 @@
       <h2>Multi-Device Backup & Sync</h2>
       <p style="margin:0; font-size:0.95rem; color:#cbd5e1;">
         Export all custom boards, photos, smart home tiles, and recorded voice clips to a single file or import onto another device.
+        The file includes your pager channel and light key, so keep it private.
       </p>
       <button class="action-btn btn-speak" style="justify-content:center;" onclick="exportBoardData()">⬇️ Export All Boards & Tiles (.json)</button>
       <div class="field" style="margin-top:8px;">
@@ -758,13 +924,11 @@
     </div>
   </div>
 
-  <!-- Cache-busted v12 script -->
-  <script src="app.js?v=12"></script>
+  <!-- Cache-busted v13 script -->
+  <script src="app.js?v=13"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=12').then(reg => {
-        reg.update();
-      });
+      navigator.serviceWorker.register('./sw.js?v=13').then(reg => reg.update()).catch(() => {});
     }
   </script>
 </body>

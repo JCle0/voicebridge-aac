@@ -10,8 +10,9 @@ const DEFAULT_BOARDS = [
 ];
 
 const DEFAULT_TILES = [
-  { id: '1', category: 'Core Needs', label: 'Yes / Please', emoji: '✅', color: '#22c55e' },
-  { id: '2', category: 'Core Needs', label: 'No / All Done', emoji: '🛑', color: '#ef4444' },
+  { id: '1', category: 'Core Needs', label: 'Yes', emoji: '✅', color: '#22c55e' },
+  { id: '2', category: 'Core Needs', label: 'No', emoji: '🛑', color: '#ef4444' },
+  { id: '21', category: 'Core Needs', label: 'All Done', emoji: '🏁', color: '#f97316' },
   { id: '3', category: 'Core Needs', label: 'Help Me', emoji: '🤝', color: '#eab308', sendPage: true, iotAction: { type: 'pager_urgent' } },
   { id: '4', category: 'Core Needs', label: 'Drink / Thirsty', emoji: '🥤', color: '#38bdf8', targetBoard: 'Mealtime', sendPage: true },
   { id: '5', category: 'Core Needs', label: 'Hungry', emoji: '🍎', color: '#eab308', targetBoard: 'Mealtime', sendPage: true },
@@ -44,9 +45,16 @@ let showSentenceBar = localStorage.getItem('vb_show_sentence') === 'true';
 let twoChoiceMode = localStorage.getItem('vb_two_choice') === 'true';
 let twoChoicePairIdx = 0;
 
+// On ntfy.sh anyone who knows the channel name can read it, so it has to be unguessable
+function makePrivateTopic() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const chars = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => alphabet[b % alphabet.length]).join('');
+  return `vb-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8)}`;
+}
+
 // Smart Home & Family Pager Hub Config
 let smartHubConfig = {
-  pagerTopic: 'vb-authement-' + Math.floor(1000 + Math.random() * 9000),
+  pagerTopic: makePrivateTopic(),
   hueIp: '',
   hueKey: '',
   rokuIp: ''
@@ -65,7 +73,7 @@ const SIZE_PRESETS = [
   { name: 'Large',    min: '240px', height: '195px', emoji: '4.3rem', font: '1.55rem' },
   { name: 'Compact',  min: '120px', height: '120px', emoji: '2.4rem', font: '1.0rem' }
 ];
-let currentSizeIdx = 0;
+let currentSizeIdx = parseInt(localStorage.getItem('vb_size_idx') || '0', 10) % SIZE_PRESETS.length || 0;
 
 let editingTileId = null;
 let currentTileImageDataUrl = null;
@@ -92,11 +100,17 @@ let calibMagnetActive = false;
 let calibMagnetX = 0;
 let calibMagnetY = 0;
 
-let activeDwellEl = null;
-let dwellProgressMs = 0;
+// Each target keeps its own progress, so a quick flick of the eyes to a neighbor and back
+// does not throw away the time already spent looking at the right one.
+const dwellProgress = new Map();
 let lastFrameTime = performance.now();
-let cooldownEl = null;
-let cooldownUntil = 0;
+let dwellPauseUntil = 0;     // short rest after the screen changes
+let dwellLockedKey = null;   // the last thing chosen cannot repeat until he looks away
+let dwellAwayMs = 0;
+const LOOK_AWAY_MS = 600;
+const FACE_LOST_MS = 400;
+let lastFaceSeenAt = -Infinity;
+let ignoreTapsUntil = 0;
 
 let faceLandmarker = null;
 let mpLoading = false;
@@ -111,6 +125,7 @@ let faceDetected = false;
 let initialZeroFrames = 0;
 let activeCalibTrigger = null;
 let calibIntervalId = null;
+let calibRelaxed = true;     // true = accept unsteady eyes, take more samples
 
 let calibData = {
   calibrated: false,
@@ -252,67 +267,72 @@ function initDB() {
   });
 }
 
-async function loadDataFromDB() {
-  await new Promise((resolve) => {
-    const tx = db.transaction('boards', 'readonly');
-    const req = tx.objectStore('boards').getAll();
-    req.onsuccess = () => {
-      if (req.result.length === 0) {
-        const wTx = db.transaction('boards', 'readwrite');
-        DEFAULT_BOARDS.forEach(b => wTx.objectStore('boards').put(b));
-        boards = [...DEFAULT_BOARDS];
-      } else {
-        boards = req.result.sort((a, b) => a.order - b.order);
-        if (!boards.some(b => b.name === 'My Room & TV')) {
-          const roomBoard = { id: 'b5', name: 'My Room & TV', order: boards.length + 1 };
-          boards.push(roomBoard);
-          saveBoardToDB(roomBoard);
-        }
-      }
-      currentCategory = boards[0]?.name || 'Core Needs';
-      resolve();
-    };
+function readAll(storeName) {
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(storeName, 'readonly').objectStore(storeName).getAll();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
   });
+}
 
-  await new Promise((resolve) => {
-    const tx = db.transaction('tiles', 'readonly');
-    const req = tx.objectStore('tiles').getAll();
-    req.onsuccess = () => {
-      if (req.result.length === 0) {
-        const wTx = db.transaction('tiles', 'readwrite');
-        DEFAULT_TILES.forEach(t => wTx.objectStore('tiles').put(t));
-        tiles = [...DEFAULT_TILES];
-      } else {
-        tiles = req.result;
-        tiles.forEach(t => {
-          let updated = false;
-          if ((t.label === 'Hungry' || t.label === 'Drink / Thirsty') && !t.targetBoard) {
-            t.targetBoard = 'Mealtime';
-            updated = true;
-          }
-          if ((t.label === 'Help Me' || t.label === 'Something Hurts') && t.sendPage === undefined) {
-            t.sendPage = true;
-            updated = true;
-          }
-          if (updated) saveTileToDB(t);
-        });
-        if (!tiles.some(t => t.category === 'My Room & TV')) {
-          DEFAULT_TILES.filter(t => t.category === 'My Room & TV' || t.id === '15').forEach(t => {
-            tiles.push(t);
-            saveTileToDB(t);
-          });
-        }
-        if (!tiles.some(t => t.id === '20')) {
-          const pageTile = DEFAULT_TILES.find(t => t.id === '20');
-          if (pageTile) {
-            tiles.push(pageTile);
-            saveTileToDB(pageTile);
-          }
-        }
-      }
-      resolve();
-    };
+// IndexedDB returns tiles sorted by id text ("1", "15", "2"...), so position is stored explicitly.
+// Tiles saved before v13 have no position: defaults go first in their original order, then his own by age.
+function withTileOrder(list) {
+  if (list.every(t => typeof t.order === 'number')) {
+    return { tiles: [...list].sort((a, b) => a.order - b.order), changed: false };
+  }
+  const upgraded = list.map(t => ({ ...t }));
+  const yes = upgraded.find(t => t.id === '1' && t.label === 'Yes / Please');
+  const no = upgraded.find(t => t.id === '2' && t.label === 'No / All Done');
+  if (yes) yes.label = 'Yes';
+  if (no) {
+    no.label = 'No';
+    if (!upgraded.some(t => t.id === '21')) {
+      upgraded.push({ ...DEFAULT_TILES.find(t => t.id === '21'), category: no.category });
+    }
+  }
+  const rank = (t) => {
+    const i = DEFAULT_TILES.findIndex(d => d.id === t.id);
+    return i === -1 ? 1000 : i;
+  };
+  upgraded.sort((a, b) => rank(a) - rank(b) || Number(a.id) - Number(b.id) || 0);
+  upgraded.forEach((t, i) => { t.order = i + 1; });
+  return { tiles: upgraded, changed: true };
+}
+
+function nextTileOrder() {
+  return tiles.reduce((max, t) => Math.max(max, t.order || 0), 0) + 1;
+}
+
+function replaceAllData(newBoards, newTiles) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['boards', 'tiles'], 'readwrite');
+    tx.objectStore('boards').clear();
+    tx.objectStore('tiles').clear();
+    newBoards.forEach(b => tx.objectStore('boards').put(b));
+    newTiles.forEach(t => tx.objectStore('tiles').put(t));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
+}
+
+async function loadDataFromDB() {
+  const savedBoards = await readAll('boards');
+  const savedTiles = await readAll('tiles');
+
+  if (savedBoards.length === 0) {
+    // First launch only. Anything renamed or deleted later stays that way.
+    boards = DEFAULT_BOARDS.map(b => ({ ...b }));
+    tiles = withTileOrder(savedTiles.length ? savedTiles : DEFAULT_TILES).tiles;
+    await replaceAllData(boards, tiles);
+  } else {
+    boards = savedBoards.sort((a, b) => a.order - b.order);
+    const ordered = withTileOrder(savedTiles);
+    tiles = ordered.tiles;
+    if (ordered.changed) await replaceAllData(boards, tiles);
+  }
+  currentCategory = boards[0]?.name || 'Core Needs';
 }
 
 function saveBoardToDB(board) {
@@ -349,16 +369,25 @@ function deleteBoardFromDB(boardId, boardName) {
     const tx = db.transaction(['boards', 'tiles'], 'readwrite');
     tx.objectStore('boards').delete(boardId);
     const tileStore = tx.objectStore('tiles');
-    tiles.filter(t => t.category === boardName).forEach(t => tileStore.delete(t.id));
+    tiles.forEach(t => {
+      if (t.category === boardName) {
+        tileStore.delete(t.id);
+      } else if (t.targetBoard === boardName) {
+        t.targetBoard = '';
+        tileStore.put(t);
+      }
+    });
     tx.oncomplete = () => resolve();
   });
 }
 
 function saveTileToDB(tile) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const tx = db.transaction('tiles', 'readwrite');
     tx.objectStore('tiles').put(tile);
     tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -410,13 +439,18 @@ function toggleSentenceBar() {
   applySentenceBarState();
 }
 
-function cycleTileSize() {
-  currentSizeIdx = (currentSizeIdx + 1) % SIZE_PRESETS.length;
+function applyTileSize() {
   const p = SIZE_PRESETS[currentSizeIdx];
   document.documentElement.style.setProperty('--tile-min', p.min);
   document.documentElement.style.setProperty('--tile-height', p.height);
   document.documentElement.style.setProperty('--tile-emoji', p.emoji);
   document.documentElement.style.setProperty('--tile-font', p.font);
+}
+
+function cycleTileSize() {
+  currentSizeIdx = (currentSizeIdx + 1) % SIZE_PRESETS.length;
+  localStorage.setItem('vb_size_idx', currentSizeIdx);
+  applyTileSize();
 }
 
 // 2. Render Dynamic Boards & Tiles
@@ -430,6 +464,7 @@ function renderCategories() {
     const homeBtn = document.createElement('button');
     homeBtn.className = 'home-jump-btn visible dwell-target';
     homeBtn.innerHTML = '⬅️ 🏠 Core';
+    homeBtn.dataset.dwellKey = 'home';
     homeBtn.onclick = () => {
       currentCategory = homeBoardName;
       twoChoicePairIdx = 0;
@@ -442,6 +477,7 @@ function renderCategories() {
   boards.forEach(board => {
     const btn = document.createElement('button');
     btn.className = `cat-tab dwell-target ${board.name === currentCategory ? 'active' : ''}`;
+    btn.dataset.dwellKey = 'board:' + board.id;
 
     const titleSpan = document.createElement('span');
     titleSpan.textContent = board.name;
@@ -522,6 +558,15 @@ function renderCategories() {
   bar.appendChild(addBoardBtn);
 }
 
+let lastScreenKey = '';
+
+// New tiles just appeared under his finger or gaze, so give him a moment before anything counts
+function restAfterScreenChange() {
+  dwellProgress.clear();
+  dwellPauseUntil = performance.now() + 1500;
+  ignoreTapsUntil = performance.now() + 600;
+}
+
 function renderBoard() {
   const grid = document.getElementById('boardGrid');
   grid.innerHTML = '';
@@ -536,6 +581,12 @@ function renderBoard() {
   }
 
   // If 2-Choice Mode is ON (and not in Edit Mode), show only the active pair of giant tiles
+  const screenKey = [currentCategory, twoChoiceMode, twoChoicePairIdx, editMode].join('|');
+  if (screenKey !== lastScreenKey) {
+    lastScreenKey = screenKey;
+    restAfterScreenChange();
+  }
+
   const visibleTiles = (twoChoiceMode && !editMode)
     ? allCategoryTiles.slice(twoChoicePairIdx * 2, twoChoicePairIdx * 2 + 2)
     : allCategoryTiles;
@@ -543,6 +594,7 @@ function renderBoard() {
   visibleTiles.forEach(tile => {
     const card = document.createElement('div');
     card.className = 'tile dwell-target';
+    card.dataset.dwellKey = 'tile:' + tile.id;
     card.style.borderColor = tile.color || '#38bdf8';
 
     const editBtn = document.createElement('button');
@@ -615,7 +667,11 @@ function renderBoard() {
       card.appendChild(metaRow);
     }
 
-    card.onclick = () => handleTileTap(tile, card);
+    card.onclick = () => {
+      if (performance.now() < ignoreTapsUntil) return;
+      ignoreTapsUntil = performance.now() + 700; // one shaky press = one word
+      handleTileTap(tile, card);
+    };
     grid.appendChild(card);
   });
 
@@ -629,16 +685,54 @@ function renderBoard() {
 }
 
 // 3. Speech, Board Jump, Phone Pager & Smart Home Execution Engine
-function playTileAudio(tile) {
-  if (tile.audioDataUrl) {
-    const audio = new Audio(tile.audioDataUrl);
-    audio.play();
-  } else if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(tile.label);
-    utter.rate = 0.95;
-    window.speechSynthesis.speak(utter);
+let currentAudio = null;
+let currentUtterance = null;
+
+function stopSpeaking() {
+  if (currentAudio) {
+    currentAudio.onended = currentAudio.onerror = null;
+    currentAudio.pause();
+    currentAudio = null;
   }
+  if ('speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending)) {
+    speechSynthesis.cancel();
+  }
+}
+
+function speakText(text) {
+  return new Promise((resolve) => {
+    if (!('speechSynthesis' in window)) return resolve();
+    // Some voices read "/" out loud as "slash"
+    const utter = new SpeechSynthesisUtterance(text.replace(/\s*\/\s*/g, ', '));
+    utter.rate = 0.95;
+    const giveUp = setTimeout(resolve, 1500 + text.length * 120);
+    utter.onend = utter.onerror = () => { clearTimeout(giveUp); resolve(); };
+    currentUtterance = utter; // keep a reference or some browsers never fire onend
+    window.speechSynthesis.speak(utter);
+  });
+}
+
+// Resolves when the word has finished. A recording that will not play falls back to the spoken voice.
+function playTileAudio(tile) {
+  stopSpeaking();
+  if (!tile.audioDataUrl) return speakText(tile.label);
+  return new Promise((resolve) => {
+    const audio = new Audio(tile.audioDataUrl);
+    currentAudio = audio;
+    let settled = false;
+    const finish = () => { if (!settled) { settled = true; resolve(); } };
+    const fallBack = () => {
+      if (settled) return;
+      settled = true;
+      if (currentAudio !== audio) return resolve(); // something newer is already talking
+      currentAudio = null;
+      speakText(tile.label).then(resolve);
+    };
+    audio.onended = finish;
+    audio.onpause = finish;
+    audio.onerror = fallBack;
+    audio.play().catch(fallBack);
+  });
 }
 
 async function handleTileTap(tile, cardEl) {
@@ -678,28 +772,49 @@ async function handleTileTap(tile, cardEl) {
   }
 }
 
-// Instant Push Notification to Mom/Dad's Phone via ntfy.sh (HTTPS, Zero Account Required)
+// Instant push notification to a parent's phone via ntfy.sh (HTTPS, no account required)
+const lastPageAt = {};
+const PAGE_REPEAT_MS = 15000;
+
 async function sendFamilyPagerAlert(tileLabel, isUrgent = false) {
   const topic = (smartHubConfig.pagerTopic || '').trim();
   if (!topic) {
     showToast('⚠️ Set your Pager Channel in 💡 Smart Home & Pager!', 3000);
-    return;
+    return false;
   }
 
-  try {
-    await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
-      method: 'POST',
-      headers: {
-        'Title': isUrgent ? `🚨 URGENT: ${tileLabel}` : `📲 VoiceBridge: ${tileLabel}`,
-        'Priority': isUrgent ? '5' : '4',
-        'Tags': isUrgent ? 'rotating_light,sos' : 'bell,speech_balloon'
-      },
-      body: `He pressed "${tileLabel}" on the ${currentCategory} board.`
-    });
-    showToast(`📲 Paged Family: "${tileLabel}"`);
-  } catch (err) {
-    showToast('⚠️ Pager offline (Check internet connection)', 2800);
+  // Pressing the same tile over and over sends one page, not twenty
+  const now = Date.now();
+  if (now - (lastPageAt[tileLabel] || 0) < PAGE_REPEAT_MS) {
+    showToast(`📲 Already paged: "${tileLabel}"`);
+    return true;
   }
+  lastPageAt[tileLabel] = now;
+
+  try {
+    // Sent as JSON because browsers refuse emoji in request headers
+    const res = await fetch('https://ntfy.sh/', {
+      method: 'POST',
+      body: JSON.stringify({
+        topic,
+        title: isUrgent ? `URGENT: ${tileLabel}` : `VoiceBridge: ${tileLabel}`,
+        message: `"${tileLabel}" was pressed on the ${currentCategory} board.`,
+        priority: isUrgent ? 5 : 4,
+        tags: isUrgent ? ['rotating_light', 'sos'] : ['bell', 'speech_balloon']
+      })
+    });
+    if (!res.ok) throw new Error(`pager service answered ${res.status}`);
+    showToast(`📲 Paged Family: "${tileLabel}"`);
+    return true;
+  } catch (err) {
+    delete lastPageAt[tileLabel]; // it did not go out, so the next press should try again
+    showToast(`⚠️ Page NOT sent (${navigator.onLine ? err.message : 'no internet'})`, 4000);
+    return false;
+  }
+}
+
+function newPagerTopic() {
+  document.getElementById('hubPagerTopic').value = makePrivateTopic();
 }
 
 async function sendTestPage() {
@@ -707,7 +822,8 @@ async function sendTestPage() {
   if (!inputTopic) return alert('Please enter a Pager Channel name first.');
   smartHubConfig.pagerTopic = inputTopic;
   localStorage.setItem('vb_smart_hub', JSON.stringify(smartHubConfig));
-  await sendFamilyPagerAlert('Test Alert from VoiceBridge! 🎉', true);
+  delete lastPageAt['Test Alert'];
+  await sendFamilyPagerAlert('Test Alert', true);
 }
 
 // Execute Philips Hue, Roku Smart TV, or Webhook Locally over Home Wi-Fi
@@ -778,7 +894,8 @@ async function executeSmartHomeAction(iot, label) {
         method: 'POST',
         mode: 'no-cors'
       });
-      showToast(`📺 TV: ${label}`);
+      // The browser is not allowed to see the TV's answer, so this only means it was sent
+      showToast(`📺 Sent to TV: ${label}`);
     } else if (iot.type === 'webhook') {
       const url = (iot.url || '').trim();
       if (!url) return;
@@ -847,7 +964,7 @@ async function pairHueBridge() {
   try {
     const res = await fetch(`http://${ip}/api`, {
       method: 'POST',
-      body: JSON.stringify({ devicetype: 'voicebridge_aac#son' })
+      body: JSON.stringify({ devicetype: 'voicebridge_aac#tablet' })
     });
     const data = await res.json();
     if (Array.isArray(data) && data[0]?.error?.type === 101) {
@@ -863,7 +980,7 @@ async function pairHueBridge() {
       statusEl.textContent = 'Unexpected response: ' + JSON.stringify(data);
     }
   } catch (err) {
-    statusEl.innerHTML = `<span style="color:#f87171;">⚠️ Connection blocked by browser HTTPS rules. Allow Insecure Content in Site Settings for local Wi-Fi, or run from launch_dev.bat.</span>`;
+    statusEl.innerHTML = `<span style="color:#f87171;">⚠️ Could not reach the bridge. If the browser asked to find devices on your local network, choose Allow and try again. Safari and Firefox may block this completely.</span>`;
   }
 }
 
@@ -896,9 +1013,9 @@ function renderStrip() {
 }
 
 async function speakStrip() {
-  for (const item of stripItems) {
-    playTileAudio(item);
-    await new Promise(r => setTimeout(r, 1100));
+  for (const item of [...stripItems]) {
+    await playTileAudio(item);
+    await new Promise(r => setTimeout(r, 150));
   }
 }
 
@@ -915,6 +1032,54 @@ function closeGazeModal() {
   document.getElementById('gazeModal').classList.remove('open');
 }
 
+function saveGazeSettings() {
+  localStorage.setItem('vb_gaze_settings', JSON.stringify({
+    gazeMode, snapStrength, dwellThresholdMs, gazeSensX, gazeSensY, filterStabilization,
+    invertX, invertY, calibRelaxed, camPreview: document.getElementById('camPreviewSelect').value
+  }));
+}
+
+function loadGazeSettings() {
+  let g;
+  try { g = JSON.parse(localStorage.getItem('vb_gaze_settings')); } catch (e) {}
+  if (!g) return;
+  const set = (id, value) => { if (value !== undefined) document.getElementById(id).value = value; };
+  set('gazeModeSelect', g.gazeMode);
+  set('snapSelect', g.snapStrength);
+  set('camPreviewSelect', g.camPreview);
+  set('dwellTimeSlider', g.dwellThresholdMs);
+  set('sensXSlider', g.gazeSensX);
+  set('sensYSlider', g.gazeSensY);
+  set('smoothingSlider', g.filterStabilization);
+  set('calibSteadySelect', g.calibRelaxed === false ? 'steady' : 'relaxed');
+  document.getElementById('dwellTimeVal').textContent = (g.dwellThresholdMs / 1000).toFixed(1);
+  document.getElementById('sensXVal').textContent = g.gazeSensX;
+  document.getElementById('sensYVal').textContent = g.gazeSensY;
+  document.getElementById('smoothVal').textContent = g.filterStabilization;
+  document.getElementById('invertXCheck').checked = invertX = Boolean(g.invertX);
+  document.getElementById('invertYCheck').checked = invertY = Boolean(g.invertY);
+  if (g.gazeMode !== 'off') applyGazeSettings();
+}
+
+// Flipping an axis mirrors the camera signal, so the saved center has to be mirrored with it
+function setInvert(newX, newY) {
+  if (newX !== invertX) {
+    calibData.centerX = -calibData.centerX;
+    [calibData.leftDeltaX, calibData.rightDeltaX] = [-calibData.rightDeltaX, -calibData.leftDeltaX];
+    smoothFeatX = -smoothFeatX;
+  }
+  if (newY !== invertY) {
+    calibData.centerY = -calibData.centerY;
+    [calibData.upDeltaY, calibData.downDeltaY] = [-calibData.downDeltaY, -calibData.upDeltaY];
+    smoothFeatY = -smoothFeatY;
+  }
+  if ((newX !== invertX || newY !== invertY) && calibData.calibrated) {
+    localStorage.setItem('vb_gaze_calib_v5', JSON.stringify(calibData));
+  }
+  invertX = newX;
+  invertY = newY;
+}
+
 async function applyGazeSettings() {
   gazeMode = document.getElementById('gazeModeSelect').value;
   snapStrength = document.getElementById('snapSelect').value;
@@ -923,8 +1088,9 @@ async function applyGazeSettings() {
   gazeSensX = parseInt(document.getElementById('sensXSlider').value, 10);
   gazeSensY = parseInt(document.getElementById('sensYSlider').value, 10);
   filterStabilization = parseInt(document.getElementById('smoothingSlider').value, 10);
-  invertX = document.getElementById('invertXCheck').checked;
-  invertY = document.getElementById('invertYCheck').checked;
+  calibRelaxed = document.getElementById('calibSteadySelect').value === 'relaxed';
+  setInvert(document.getElementById('invertXCheck').checked, document.getElementById('invertYCheck').checked);
+  saveGazeSettings();
 
   document.body.classList.toggle('hide-cam-preview', camPreview === 'hidden');
   const gazeBtn = document.getElementById('gazeBtn');
@@ -952,8 +1118,14 @@ async function applyGazeSettings() {
     gazeBtn.classList.add('active');
     camBox.classList.add('active');
     initialZeroFrames = 0;
-    await initMediaPipeCamera();
+    const started = await initMediaPipeCamera();
+    if (!started) turnGazeOff();
   }
+}
+
+function turnGazeOff() {
+  document.getElementById('gazeModeSelect').value = 'off';
+  applyGazeSettings();
 }
 
 function quickCenterGaze() {
@@ -972,7 +1144,7 @@ function quickCenterGaze() {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && document.activeElement.tagName !== 'INPUT') {
+  if (e.code === 'Space' && !talk.open && document.activeElement.tagName !== 'INPUT') {
     const calibOpen = document.getElementById('calibrationOverlay').classList.contains('open');
     if (calibOpen && typeof activeCalibTrigger === 'function') {
       e.preventDefault();
@@ -1033,9 +1205,12 @@ async function initMediaPipeCamera() {
       }
       mpLoading = false;
     }
+    return true;
   } catch (err) {
     mpLoading = false;
-    alert('Camera / Eye Tracker Error: ' + err.message);
+    finishCalibration();
+    showToast(`⚠️ Eye tracking could not start: ${err.message}`, 6000);
+    return false;
   }
 }
 
@@ -1062,6 +1237,7 @@ function processVideoFrame() {
   if (results.faceLandmarks && results.faceLandmarks.length > 0) {
     const L = results.faceLandmarks[0];
     faceDetected = true;
+    lastFaceSeenAt = nowMs;
     camBox.classList.add('tracking-ok');
 
     const dxEye = L[263].x - L[33].x;
@@ -1173,9 +1349,12 @@ function processVideoFrame() {
       dv = (dy / Math.max(0.008, Math.abs(calibData.upDeltaY))) * 0.36 * sensScaleY;
     }
 
-    const normX = 0.5 + du;
-    // In 2-Choice Mode, stabilize vertical drift toward the center of the two giant Left/Right cards
-    const normY = (twoChoiceMode && !editMode) ? (0.52 + dv * 0.35) : (0.5 + dv);
+    // With two giant choices only one direction matters, so steady the other one
+    const portrait = window.innerHeight > window.innerWidth;
+    const sideBySide = talk.open ? !portrait : (twoChoiceMode && !editMode);
+    const stacked = talk.open && portrait;
+    const normX = stacked ? (0.5 + du * 0.35) : (0.5 + du);
+    const normY = sideBySide ? (0.52 + dv * 0.35) : (0.5 + dv);
 
     rawGazeX = Math.max(12, Math.min(window.innerWidth - 12, normX * window.innerWidth));
     rawGazeY = Math.max(12, Math.min(window.innerHeight - 12, normY * window.innerHeight));
@@ -1208,13 +1387,12 @@ window.addEventListener('touchstart', (e) => {
 
 function resetAllDwellVisuals() {
   document.querySelectorAll('.dwell-target').forEach(el => el.style.setProperty('--dwell', 0));
-  activeDwellEl = null;
-  dwellProgressMs = 0;
+  dwellProgress.clear();
 }
 
 function applyMagneticTileSnap(x, y) {
   if (snapStrength === 'off') return { x, y };
-  const pull = (twoChoiceMode && !editMode) ? 0.48 : (snapStrength === 'strong' ? 0.42 : 0.25);
+  const pull = (talk.open || (twoChoiceMode && !editMode)) ? 0.48 : (snapStrength === 'strong' ? 0.42 : 0.25);
 
   const hitEl = document.elementFromPoint(x, y);
   const targetEl = hitEl ? hitEl.closest('.dwell-target') : null;
@@ -1237,72 +1415,87 @@ function computeOneEuroAlpha(dtMs, speedPxPerSec) {
   return Math.min(0.65, dynamicAlpha * (dtMs / 16.67));
 }
 
+function dwellKeyOf(el) {
+  return el.dataset.dwellKey || el.id || el.textContent;
+}
+
+function updateDwell(targetEl, live, now, dt) {
+  // After a choice, the same thing cannot fire again until he has looked away from it
+  if (dwellLockedKey !== null) {
+    const stillOnIt = live && targetEl && dwellKeyOf(targetEl) === dwellLockedKey;
+    dwellAwayMs = stillOnIt ? 0 : dwellAwayMs + dt;
+    if (dwellAwayMs >= LOOK_AWAY_MS) dwellLockedKey = null;
+  }
+
+  const usable = live && targetEl && now > dwellPauseUntil && dwellKeyOf(targetEl) !== dwellLockedKey;
+  if (usable) dwellProgress.set(targetEl, (dwellProgress.get(targetEl) || 0) + dt);
+
+  for (const [el, ms] of dwellProgress) {
+    const next = (usable && el === targetEl) ? ms : ms - dt * 0.8;
+    if (next <= 0 || !el.isConnected) {
+      el.style.setProperty('--dwell', 0);
+      dwellProgress.delete(el);
+      continue;
+    }
+    dwellProgress.set(el, next);
+    el.style.setProperty('--dwell', Math.min(100, (next / dwellThresholdMs) * 100).toFixed(1));
+  }
+
+  if (usable && dwellProgress.get(targetEl) >= dwellThresholdMs) {
+    resetAllDwellVisuals();
+    dwellLockedKey = dwellKeyOf(targetEl);
+    dwellAwayMs = 0;
+    ignoreTapsUntil = 0;
+    if (targetEl.onDwell) targetEl.onDwell(); else targetEl.click();
+  }
+}
+
 function runGazeDwellLoop(now) {
   const dt = Math.min(50, Math.max(4, now - lastFrameTime));
   lastFrameTime = now;
 
-  if (gazeMode !== 'off' && gazeMode !== 'cursor') {
-    processVideoFrame();
-  }
-
-  if (gazeMode !== 'off') {
-    const modalOpen = document.querySelector('.modal-backdrop.open, #calibrationOverlay.open');
-
-    let targetRawX = rawGazeX;
-    let targetRawY = rawGazeY;
-    if (calibMagnetActive) {
-      targetRawX = rawGazeX * 0.15 + calibMagnetX * 0.85;
-      targetRawY = rawGazeY * 0.15 + calibMagnetY * 0.85;
-    }
-
-    const distDelta = Math.hypot(targetRawX - smoothGazeX, targetRawY - smoothGazeY);
-    const speedPxPerSec = (distDelta / dt) * 1000;
-    const alpha = computeOneEuroAlpha(dt, speedPxPerSec);
-
-    smoothGazeX += (targetRawX - smoothGazeX) * alpha;
-    smoothGazeY += (targetRawY - smoothGazeY) * alpha;
-
-    const finalPt = !modalOpen
-      ? applyMagneticTileSnap(smoothGazeX, smoothGazeY)
-      : { x: smoothGazeX, y: smoothGazeY };
-
-    const pointer = document.getElementById('gazePointer');
-    pointer.style.left = `${finalPt.x}px`;
-    pointer.style.top = `${finalPt.y}px`;
-
-    if (!modalOpen) {
-      const hitEl = document.elementFromPoint(finalPt.x, finalPt.y);
-      const targetEl = hitEl ? hitEl.closest('.dwell-target') : null;
-
-      if (targetEl && (targetEl !== cooldownEl || now > cooldownUntil)) {
-        if (targetEl === activeDwellEl) {
-          dwellProgressMs += dt;
-        } else {
-          if (activeDwellEl) activeDwellEl.style.setProperty('--dwell', 0);
-          activeDwellEl = targetEl;
-          dwellProgressMs = dt;
-        }
-
-        const pct = Math.min(100, (dwellProgressMs / dwellThresholdMs) * 100);
-        activeDwellEl.style.setProperty('--dwell', pct.toFixed(1));
-
-        if (dwellProgressMs >= dwellThresholdMs) {
-          activeDwellEl.style.setProperty('--dwell', 0);
-          cooldownEl = activeDwellEl;
-          cooldownUntil = now + 1500;
-          dwellProgressMs = 0;
-          activeDwellEl.click();
-        }
-      } else if (activeDwellEl) {
-        dwellProgressMs = Math.max(0, dwellProgressMs - dt * 1.4);
-        const pct = (dwellProgressMs / dwellThresholdMs) * 100;
-        activeDwellEl.style.setProperty('--dwell', pct.toFixed(1));
-        if (dwellProgressMs === 0) activeDwellEl = null;
-      }
-    }
+  try {
+    if (gazeMode !== 'off' && gazeMode !== 'cursor') processVideoFrame();
+    if (gazeMode !== 'off') moveGazePointer(now, dt);
+  } catch (err) {
+    console.error('Gaze frame skipped:', err); // one bad frame must not stop eye tracking for good
   }
 
   requestAnimationFrame(runGazeDwellLoop);
+}
+
+function moveGazePointer(now, dt) {
+  const modalOpen = document.querySelector('.modal-backdrop.open, #calibrationOverlay.open');
+  // If the camera has lost his face, the dot is only a guess, so nothing may be chosen
+  const live = gazeMode === 'cursor' || (now - lastFaceSeenAt) < FACE_LOST_MS;
+
+  let targetRawX = rawGazeX;
+  let targetRawY = rawGazeY;
+  if (calibMagnetActive) {
+    targetRawX = rawGazeX * 0.15 + calibMagnetX * 0.85;
+    targetRawY = rawGazeY * 0.15 + calibMagnetY * 0.85;
+  }
+
+  const distDelta = Math.hypot(targetRawX - smoothGazeX, targetRawY - smoothGazeY);
+  const speedPxPerSec = (distDelta / dt) * 1000;
+  const alpha = computeOneEuroAlpha(dt, speedPxPerSec);
+
+  smoothGazeX += (targetRawX - smoothGazeX) * alpha;
+  smoothGazeY += (targetRawY - smoothGazeY) * alpha;
+
+  const finalPt = !modalOpen
+    ? applyMagneticTileSnap(smoothGazeX, smoothGazeY)
+    : { x: smoothGazeX, y: smoothGazeY };
+
+  const pointer = document.getElementById('gazePointer');
+  pointer.style.left = `${finalPt.x}px`;
+  pointer.style.top = `${finalPt.y}px`;
+  pointer.classList.toggle('gaze-lost', !live);
+
+  if (!modalOpen) {
+    const hitEl = document.elementFromPoint(finalPt.x, finalPt.y);
+    updateDwell(hitEl ? hitEl.closest('.dwell-target') : null, live, now, dt);
+  }
 }
 
 function clearCalibTimers() {
@@ -1351,7 +1544,8 @@ function startCalibration(autoMode = true) {
   let bufX = [];
   let bufY = [];
   let stepStartTime = performance.now();
-  const totalSamplesNeeded = 18;
+  const totalSamplesNeeded = calibRelaxed ? 45 : 18;
+  let captureBusy = false;
   const circumference = 345;
 
   const target = document.createElement('div');
@@ -1380,6 +1574,7 @@ function startCalibration(autoMode = true) {
   };
 
   const commitCurrentStep = () => {
+    if (stepIdx >= steps.length) return;
     calibMagnetActive = false;
     if (bufX.length < 6) {
       for (let i = 0; i < 10; i++) {
@@ -1389,7 +1584,9 @@ function startCalibration(autoMode = true) {
     }
     const sortedX = [...bufX].sort((a, b) => a - b);
     const sortedY = [...bufY].sort((a, b) => a - b);
-    const trim = Math.min(2, Math.floor(sortedX.length / 4));
+    // Unsteady eyes give stray readings, so keep only the middle half in relaxed mode
+    const quarter = Math.floor(sortedX.length / 4);
+    const trim = calibRelaxed ? quarter : Math.min(2, quarter);
     const cleanX = trim > 0 ? sortedX.slice(trim, -trim) : sortedX;
     const cleanY = trim > 0 ? sortedY.slice(trim, -trim) : sortedY;
     const avgX = cleanX.reduce((a, b) => a + b, 0) / cleanX.length;
@@ -1417,13 +1614,11 @@ function startCalibration(autoMode = true) {
       const topAvgY = (recorded.tl.fy + recorded.tr.fy) * 0.5;
       const botAvgY = (recorded.bl.fy + recorded.br.fy) * 0.5;
 
-      if (rightAvgX < leftAvgX) {
-        invertX = !invertX;
-        document.getElementById('invertXCheck').checked = invertX;
-      }
-      if (botAvgY < topAvgY) {
-        invertY = !invertY;
-        document.getElementById('invertYCheck').checked = invertY;
+      if (Math.abs(rightAvgX - leftAvgX) < 0.012) {
+        activeCalibTrigger = null;
+        banner.textContent = '⚠️ Not enough left/right movement seen, so nothing was saved. Try again, or use Head tracking.';
+        setTimeout(() => finishCalibration(), 3500);
+        return;
       }
 
       calibData = {
@@ -1436,6 +1631,14 @@ function startCalibration(autoMode = true) {
         downDeltaY: Math.max(0.010, Math.abs(botAvgY - cy)),
         pts: recorded
       };
+
+      const flipX = rightAvgX < leftAvgX;
+      const flipY = botAvgY < topAvgY;
+      if (flipX) { calibData.centerX = -cx; smoothFeatX = -smoothFeatX; invertX = !invertX; }
+      if (flipY) { calibData.centerY = -cy; smoothFeatY = -smoothFeatY; invertY = !invertY; }
+      document.getElementById('invertXCheck').checked = invertX;
+      document.getElementById('invertYCheck').checked = invertY;
+      saveGazeSettings();
 
       try {
         localStorage.setItem('vb_gaze_calib_v5', JSON.stringify(calibData));
@@ -1450,14 +1653,14 @@ function startCalibration(autoMode = true) {
   renderStepTarget();
 
   calibIntervalId = setInterval(() => {
-    if (!faceDetected) return;
+    if (!faceDetected || captureBusy || stepIdx >= steps.length) return;
 
     const s = steps[stepIdx];
     const targetX = s.pctX * window.innerWidth;
     const targetY = s.pctY * window.innerHeight;
     const elapsed = performance.now() - stepStartTime;
 
-    const isSteady = featVelocity < 0.018;
+    const isSteady = featVelocity < (calibRelaxed ? 0.08 : 0.018);
 
     let shiftedToTarget = true;
     if (s.id !== 'c' && recorded.c) {
@@ -1485,7 +1688,7 @@ function startCalibration(autoMode = true) {
       } else {
         calibMagnetActive = false;
         target.classList.remove('sampling');
-        if (bufX.length > 0) {
+        if (!calibRelaxed && bufX.length > 0) {
           bufX.pop();
           bufY.pop();
         }
@@ -1503,6 +1706,12 @@ function startCalibration(autoMode = true) {
   }, 33);
 
   const manualCapture = () => {
+    if (captureBusy || stepIdx >= steps.length) return;
+    if (!faceDetected) {
+      banner.textContent = '👀 The camera can\'t see a face yet. Move closer or add light, then try again.';
+      return;
+    }
+    captureBusy = true;
     calibMagnetActive = true;
     calibMagnetX = steps[stepIdx].pctX * window.innerWidth;
     calibMagnetY = steps[stepIdx].pctY * window.innerHeight;
@@ -1514,6 +1723,7 @@ function startCalibration(autoMode = true) {
         bufY.push(smoothFeatY);
       }
       commitCurrentStep();
+      captureBusy = false;
     }, 180);
   };
 
@@ -1549,14 +1759,40 @@ function toggleEditMode() {
   editMode = !editMode;
   document.body.classList.toggle('edit-mode', editMode);
   const lockBtn = document.getElementById('lockBtn');
-  if (editMode) {
-    lockBtn.textContent = '🔓 Edit';
-    lockBtn.classList.add('unlocked');
-  } else {
-    lockBtn.textContent = '🔒 Locked';
-    lockBtn.classList.remove('unlocked');
-  }
+  lockBtn.textContent = editMode ? '🔓 Done Editing' : '🔒 Hold to Unlock';
+  lockBtn.classList.toggle('unlocked', editMode);
   renderBoard();
+}
+
+// Runs fn only after the button has been held down, so a stray touch does nothing
+function onHold(btn, ms, fn) {
+  let timer = null;
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+    btn.classList.remove('holding');
+  };
+  btn.style.setProperty('--hold-ms', ms + 'ms');
+  btn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    cancel();
+    btn.classList.add('holding');
+    timer = setTimeout(() => { cancel(); fn(); }, ms);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, cancel));
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+function setUpLockButton() {
+  const lockBtn = document.getElementById('lockBtn');
+  let justUnlocked = false;
+  onHold(lockBtn, 1500, () => {
+    if (!editMode) { toggleEditMode(); justUnlocked = true; }
+  });
+  lockBtn.addEventListener('click', () => {
+    if (justUnlocked) { justUnlocked = false; return; }
+    if (editMode) toggleEditMode(); else showToast('🔒 Hold the button down to unlock');
+  });
 }
 
 function updateIotFieldsUI() {
@@ -1702,7 +1938,8 @@ async function toggleRecording() {
       audioChunks = [];
       mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
       mediaRecorder.onstop = () => {
-        const blob = new Blob(audioChunks, { type: 'audio/webm' });
+        // iPads record a different format than Chrome, so use whatever the device really made
+        const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || audioChunks[0]?.type || 'audio/webm' });
         const reader = new FileReader();
         reader.onloadend = () => {
           recordedAudioDataUrl = reader.result;
@@ -1725,12 +1962,25 @@ async function toggleRecording() {
   }
 }
 
-function fileToDataUrl(file) {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result);
-    reader.readAsDataURL(file);
-  });
+// Phone photos are huge. Shrinking them keeps the boards fast and the backup file small.
+async function photoToDataUrl(file, maxSide = 900) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 async function saveNewTile() {
@@ -1773,11 +2023,16 @@ async function saveNewTile() {
 
   let finalImageDataUrl = currentTileImageDataUrl;
   if (imgInput.files && imgInput.files[0]) {
-    finalImageDataUrl = await fileToDataUrl(imgInput.files[0]);
+    try {
+      finalImageDataUrl = await photoToDataUrl(imgInput.files[0]);
+    } catch (e) {
+      return alert('That photo could not be opened. Please try a JPG or PNG.');
+    }
   }
 
   const tileData = {
     id: editingTileId ? editingTileId : Date.now().toString(),
+    order: tiles.find(t => t.id === editingTileId)?.order ?? nextTileOrder(),
     category: selectedCategory,
     label,
     emoji,
@@ -1789,14 +2044,17 @@ async function saveNewTile() {
     audioDataUrl: recordedAudioDataUrl
   };
 
+  try {
+    await saveTileToDB(tileData);
+  } catch (e) {
+    return alert('This tile could not be saved. The device may be out of storage space.');
+  }
   if (editingTileId) {
     const idx = tiles.findIndex(t => t.id === editingTileId);
     if (idx !== -1) tiles[idx] = tileData;
   } else {
     tiles.push(tileData);
   }
-
-  await saveTileToDB(tileData);
   currentCategory = selectedCategory;
   closeTileModal();
   renderCategories();
@@ -1821,50 +2079,434 @@ function exportBoardData() {
   a.click();
 }
 
-function importBoardData(event) {
-  const file = event.target.files[0];
+function readBackup(text) {
+  const parsed = JSON.parse(text);
+  const newBoards = Array.isArray(parsed) ? DEFAULT_BOARDS : parsed.boards;
+  const newTiles = Array.isArray(parsed) ? parsed : parsed.tiles;
+  const boardsOk = Array.isArray(newBoards) && newBoards.length > 0 && newBoards.every(b => b && b.id && b.name);
+  const tilesOk = Array.isArray(newTiles) && newTiles.length > 0 && newTiles.every(t => t && t.id && t.label && t.category);
+  if (!boardsOk || !tilesOk) throw new Error('not a VoiceBridge backup');
+  return { newBoards, newTiles: withTileOrder(newTiles).tiles, hub: parsed.smartHubConfig };
+}
+
+async function importBoardData(event) {
+  const input = event.target;
+  const file = input.files[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = async (e) => {
-    try {
-      const parsed = JSON.parse(e.target.result);
-      const importedBoards = Array.isArray(parsed) ? DEFAULT_BOARDS : (parsed.boards || DEFAULT_BOARDS);
-      const importedTiles = Array.isArray(parsed) ? parsed : (parsed.tiles || []);
-      if (parsed.smartHubConfig) {
-        smartHubConfig = { ...smartHubConfig, ...parsed.smartHubConfig };
-        localStorage.setItem('vb_smart_hub', JSON.stringify(smartHubConfig));
-      }
+  let backup;
+  try {
+    backup = readBackup(await file.text());
+  } catch (err) {
+    input.value = '';
+    return alert('That is not a VoiceBridge backup file. Nothing was changed.');
+  }
+  input.value = '';
+  const ok = confirm(`Replace the ${tiles.length} tiles on this device with the ${backup.newTiles.length} tiles in this backup?`);
+  if (!ok) return;
 
-      const tx = db.transaction(['boards', 'tiles'], 'readwrite');
-      tx.objectStore('boards').clear();
-      tx.objectStore('tiles').clear();
-      importedBoards.forEach(b => tx.objectStore('boards').put(b));
-      importedTiles.forEach(t => tx.objectStore('tiles').put(t));
+  try {
+    await replaceAllData(backup.newBoards, backup.newTiles);
+  } catch (err) {
+    return alert('The backup could not be saved on this device. Your current boards were kept.');
+  }
+  if (backup.hub) {
+    smartHubConfig = { ...smartHubConfig, ...backup.hub };
+    localStorage.setItem('vb_smart_hub', JSON.stringify(smartHubConfig));
+  }
+  boards = [...backup.newBoards].sort((a, b) => a.order - b.order);
+  tiles = backup.newTiles;
+  currentCategory = boards[0].name;
+  twoChoicePairIdx = 0;
+  renderCategories();
+  renderBoard();
+  closeSyncModal();
+  alert(`Restored ${boards.length} boards and ${tiles.length} tiles.`);
+}
 
-      tx.oncomplete = () => {
-        boards = importedBoards;
-        tiles = importedTiles;
-        currentCategory = boards[0]?.name || 'Core Needs';
-        twoChoicePairIdx = 0;
-        renderCategories();
-        renderBoard();
-        closeSyncModal();
-        alert('All custom boards, pager settings, photos, and voices restored!');
-      };
-    } catch (err) {
-      alert('Invalid backup file.');
+// 6. Talk Mode: you ask out loud, he answers by touching one of two huge choices.
+//    Nothing here pages anyone or controls the house. It only speaks his answer.
+const TALK_YES = { label: 'Yes', emoji: '✅', color: '#22c55e' };
+const TALK_NO = { label: 'No', emoji: '🛑', color: '#ef4444' };
+
+const talkSettings = {
+  style: 'touch',    // 'touch' = touch a side, 'scan' = choices take turns and any touch picks
+  holdMs: 300,       // total touch time needed. Short lifts and slips are forgiven
+  scanMs: 3000,      // how long each choice stays lit in scan style
+  readAloud: true,
+  ...JSON.parse(localStorage.getItem('vb_talk_settings') || '{}')
+};
+
+const talk = {
+  open: false,
+  phase: 'closed',        // 'asking' or 'answered' while open
+  choices: [],
+  answerIdx: -1,
+  run: 0,                 // goes up with every question so old timers and speech stop themselves
+  pointers: new Map(),
+  touchMs: [0, 0],
+  acceptAt: 0,
+  litIdx: -1,
+  prevLitIdx: -1,
+  litAt: 0,
+  lastTick: 0,
+  wakeLock: null
+};
+let talkPicks = [];
+
+const pause = (ms) => new Promise(r => setTimeout(r, ms));
+
+function choiceVisual(choice, className) {
+  const el = document.createElement(choice.imageDataUrl ? 'img' : 'div');
+  el.className = className;
+  if (choice.imageDataUrl) { el.src = choice.imageDataUrl; el.alt = ''; } else el.textContent = choice.emoji || '⭐';
+  return el;
+}
+
+// ----- Setting up the question (parent) -----
+function openTalkSetup() {
+  talkPicks = [];
+  document.getElementById('talkWord').value = '';
+  document.getElementById('talkPhoto').value = '';
+  updateTalkPhotoLabel();
+  renderTalkPicker();
+  renderTalkRecent();
+  document.getElementById('talkSetup').classList.add('open');
+}
+
+function closeTalkSetup() {
+  document.getElementById('talkSetup').classList.remove('open');
+}
+
+function toggleTalkPick(choice) {
+  const at = talkPicks.indexOf(choice);
+  if (at !== -1) talkPicks.splice(at, 1);
+  else if (talkPicks.length < 2) talkPicks.push(choice);
+  else talkPicks[1] = choice;
+  renderTalkPicker();
+}
+
+function renderTalkPicker() {
+  const picker = document.getElementById('talkPicker');
+  const scrollTop = picker.scrollTop;
+  picker.innerHTML = '';
+  boards.forEach(board => {
+    tiles.filter(t => t.category === board.name).forEach(tile => {
+      const btn = document.createElement('button');
+      btn.className = 'talk-pick' + (talkPicks.includes(tile) ? ' picked' : '');
+      btn.append(choiceVisual(tile, 'talk-pick-visual'), tile.label);
+      btn.onclick = () => toggleTalkPick(tile);
+      picker.appendChild(btn);
+    });
+  });
+  picker.scrollTop = scrollTop;
+
+  const slots = document.getElementById('talkSlots');
+  slots.innerHTML = '';
+  [0, 1].forEach(i => {
+    const slot = document.createElement('button');
+    slot.className = 'talk-slot';
+    const choice = talkPicks[i];
+    if (choice) {
+      slot.classList.add('filled');
+      slot.style.borderColor = choice.color;
+      slot.append(choiceVisual(choice, 'talk-pick-visual'), choice.label);
+      slot.onclick = () => toggleTalkPick(choice);
+    } else {
+      slot.textContent = i === 0 ? 'First choice' : 'Second choice';
+      slot.disabled = true;
     }
-  };
-  reader.readAsText(file);
+    slots.appendChild(slot);
+    if (i === 0) slots.append('or');
+  });
+  document.getElementById('talkStartBtn').disabled = talkPicks.length !== 2;
+}
+
+function updateTalkPhotoLabel() {
+  const has = document.getElementById('talkPhoto').files.length > 0;
+  document.getElementById('talkPhotoLabel').classList.toggle('has-photo', has);
+  document.getElementById('talkPhotoText').textContent = has ? '✅ Photo' : '📷 Photo';
+}
+
+async function addTalkWord() {
+  const wordInput = document.getElementById('talkWord');
+  const photoInput = document.getElementById('talkPhoto');
+  const label = wordInput.value.trim();
+  if (!label) {
+    wordInput.focus();
+    return showToast('Type the word to say first');
+  }
+  const choice = { label, emoji: '💬', color: talkPicks.length === 0 ? '#38bdf8' : '#eab308' };
+  if (photoInput.files[0]) {
+    try {
+      choice.imageDataUrl = await photoToDataUrl(photoInput.files[0]);
+    } catch (e) {
+      return showToast('⚠️ That photo could not be opened');
+    }
+  }
+  wordInput.value = '';
+  photoInput.value = '';
+  updateTalkPhotoLabel();
+  toggleTalkPick(choice);
+}
+
+function yesNoChoices() {
+  // Use his own Yes and No tiles when they exist, so a recorded voice or photo carries over
+  return [
+    tiles.find(t => /^yes\b/i.test(t.label)) || TALK_YES,
+    tiles.find(t => /^no\b/i.test(t.label)) || TALK_NO
+  ];
+}
+
+function getTalkRecent() {
+  try { return JSON.parse(localStorage.getItem('vb_talk_recent')) || []; } catch (e) { return []; }
+}
+
+function rememberTalkPair(choices) {
+  if (choices.some(c => !c.id && c.imageDataUrl)) return; // one-off photos are not kept
+  const pair = choices.map(c => c.id ? { id: c.id } : { label: c.label, emoji: c.emoji, color: c.color });
+  const key = JSON.stringify(pair);
+  const rest = getTalkRecent().filter(p => JSON.stringify(p) !== key);
+  localStorage.setItem('vb_talk_recent', JSON.stringify([pair, ...rest].slice(0, 4)));
+}
+
+function renderTalkRecent() {
+  const row = document.getElementById('talkRecent');
+  row.innerHTML = '';
+  getTalkRecent().forEach(pair => {
+    const choices = pair.map(p => p.id ? tiles.find(t => t.id === p.id) : p);
+    if (choices.some(c => !c)) return; // tile was deleted
+    const btn = document.createElement('button');
+    btn.className = 'talk-recent-btn';
+    btn.textContent = `${choices[0].label} or ${choices[1].label}`;
+    btn.onclick = () => startTalk(choices);
+    row.appendChild(btn);
+  });
+  row.style.display = row.children.length ? 'flex' : 'none';
+}
+
+function saveTalkSettings() {
+  talkSettings.style = document.getElementById('talkStyleSelect').value;
+  talkSettings.holdMs = parseInt(document.getElementById('talkHoldSlider').value, 10);
+  talkSettings.scanMs = parseInt(document.getElementById('talkScanSlider').value, 10);
+  talkSettings.readAloud = document.getElementById('talkReadCheck').checked;
+  localStorage.setItem('vb_talk_settings', JSON.stringify(talkSettings));
+  showTalkSettings();
+}
+
+function showTalkSettings() {
+  const scan = talkSettings.style === 'scan';
+  document.getElementById('talkStyleSelect').value = talkSettings.style;
+  document.getElementById('talkHoldSlider').value = talkSettings.holdMs;
+  document.getElementById('talkScanSlider').value = talkSettings.scanMs;
+  document.getElementById('talkReadCheck').checked = talkSettings.readAloud;
+  document.getElementById('talkHoldVal').textContent =
+    talkSettings.holdMs === 0 ? 'any touch counts' : `${(talkSettings.holdMs / 1000).toFixed(1)} seconds`;
+  document.getElementById('talkScanVal').textContent = `${(talkSettings.scanMs / 1000).toFixed(1)} seconds`;
+  document.getElementById('talkHoldField').style.display = scan ? 'none' : 'flex';
+  document.getElementById('talkScanField').style.display = scan ? 'flex' : 'none';
+  document.getElementById('talkStyleNow').textContent = scan ? 'one big button' : 'touch a side';
+}
+
+// ----- Asking (child) -----
+function startTalk(choices) {
+  document.activeElement?.blur();
+  closeTalkSetup();
+  if (choices[0].label !== 'Yes' || choices[1].label !== 'No') rememberTalkPair(choices);
+  talk.choices = choices;
+  talk.open = true;
+  document.getElementById('talkScreen').classList.add('open');
+  navigator.wakeLock?.request('screen').then(l => { talk.wakeLock = l; }).catch(() => {});
+  askTalk();
+}
+
+function askTalk() {
+  const run = ++talk.run;
+  const scan = talkSettings.style === 'scan';
+  talk.phase = 'asking';
+  talk.pointers.clear();
+  talk.touchMs = [0, 0];
+  talk.litIdx = talk.prevLitIdx = -1;
+  talk.acceptAt = performance.now() + 500;
+  restAfterScreenChange();
+
+  const box = document.getElementById('talkChoices');
+  box.className = scan ? 'scan' : '';
+  box.innerHTML = '';
+  talk.choices.forEach((choice, i) => {
+    const el = document.createElement('div');
+    el.className = 'talk-choice' + (scan ? '' : ' dwell-target');
+    el.dataset.dwellKey = `talk:${run}:${i}`;
+    el.onDwell = () => talkSelect(i);
+    el.style.setProperty('--choice-color', choice.color || '#38bdf8');
+    const label = document.createElement('div');
+    label.className = 'talk-choice-label';
+    label.textContent = choice.label;
+    el.append(choiceVisual(choice, 'talk-choice-visual'), label);
+    box.appendChild(el);
+  });
+  document.getElementById('talkScreen').classList.remove('answered');
+
+  if (scan) runTalkScan(run);
+  else {
+    if (talkSettings.readAloud) readTalkChoices(run);
+    talk.lastTick = performance.now();
+    requestAnimationFrame(() => talkTick(run));
+  }
+}
+
+const talkIsAsking = (run) => talk.open && talk.run === run && talk.phase === 'asking';
+
+function lightTalkChoice(i) {
+  talk.prevLitIdx = talk.litIdx;
+  talk.litIdx = i;
+  talk.litAt = performance.now();
+  document.querySelectorAll('.talk-choice').forEach((el, n) => el.classList.toggle('lit', n === i));
+}
+
+async function readTalkChoices(run) {
+  await pause(350);
+  for (let i = 0; i < talk.choices.length; i++) {
+    if (!talkIsAsking(run)) return;
+    lightTalkChoice(i);
+    await playTileAudio(talk.choices[i]);
+    await pause(350);
+  }
+  if (talkIsAsking(run)) lightTalkChoice(-1);
+}
+
+// The choices take turns lighting up. The whole screen is the button.
+async function runTalkScan(run) {
+  await pause(500);
+  for (let turn = 0; talkIsAsking(run); turn++) {
+    const i = turn % talk.choices.length;
+    lightTalkChoice(i);
+    const speech = (talkSettings.readAloud && turn < 6) ? playTileAudio(talk.choices[i]) : null;
+    await Promise.all([speech, pause(talkSettings.scanMs)]);
+  }
+}
+
+function talkScanPress() {
+  const now = performance.now();
+  if (talk.phase !== 'asking' || now < talk.acceptAt || talk.litIdx < 0) return;
+  // Nobody reacts in under 0.3 seconds, so a press that early was meant for the choice before
+  const late = now - talk.litAt < 300 && talk.prevLitIdx >= 0;
+  talkSelect(late ? talk.prevLitIdx : talk.litIdx);
+}
+
+function talkSideAt(x, y) {
+  return [...document.querySelectorAll('.talk-choice')].findIndex(el => {
+    const r = el.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  });
+}
+
+// Touch time adds up per side and drains slowly, so bouncing, sliding or lifting for a moment is fine
+function talkTick(run) {
+  if (!talkIsAsking(run)) return;
+  const now = performance.now();
+  const dt = Math.min(100, now - talk.lastTick);
+  talk.lastTick = now;
+
+  if (now > talk.acceptAt) {
+    const touched = [false, false];
+    talk.pointers.forEach(p => {
+      const side = talkSideAt(p.x, p.y);
+      if (side !== -1) touched[side] = true;
+    });
+    const els = document.querySelectorAll('.talk-choice');
+    for (let i = 0; i < 2; i++) {
+      const before = talk.touchMs[i];
+      talk.touchMs[i] = Math.max(0, before + (touched[i] ? dt : -dt * 0.35));
+      if (before > 0 || talk.touchMs[i] > 0) {
+        els[i].style.setProperty('--dwell', Math.min(100, talk.touchMs[i] / Math.max(1, talkSettings.holdMs) * 100));
+      }
+      if (touched[i] && talk.touchMs[i] >= talkSettings.holdMs) return talkSelect(i);
+    }
+  }
+  requestAnimationFrame(() => talkTick(run));
+}
+
+function talkSelect(i) {
+  if (!talk.open || talk.phase !== 'asking') return;
+  talk.phase = 'answered';
+  talk.acceptAt = performance.now() + 1500;
+  talk.answerIdx = i;
+  document.querySelectorAll('.talk-choice').forEach((el, n) => {
+    el.classList.remove('lit', 'dwell-target');
+    el.classList.toggle('chosen', n === i);
+    el.style.setProperty('--dwell', 0);
+  });
+  document.getElementById('talkScreen').classList.add('answered');
+  playTileAudio(talk.choices[i]);
+}
+
+function repeatTalkAnswer() {
+  if (talk.phase !== 'answered' || performance.now() < talk.acceptAt) return;
+  talk.acceptAt = performance.now() + 1500;
+  playTileAudio(talk.choices[talk.answerIdx]);
+}
+
+function closeTalk() {
+  talk.open = false;
+  talk.phase = 'closed';
+  talk.run++;
+  stopSpeaking();
+  talk.wakeLock?.release().catch(() => {});
+  talk.wakeLock = null;
+  document.getElementById('talkScreen').classList.remove('open', 'answered');
+  restAfterScreenChange();
+  openTalkSetup();
+}
+
+function setUpTalk() {
+  const screen = document.getElementById('talkScreen');
+  const onBar = (e) => e.target.closest('.talk-bar');
+
+  screen.addEventListener('pointerdown', (e) => {
+    if (onBar(e)) return;
+    e.preventDefault();
+    if (talk.phase === 'answered') return repeatTalkAnswer();
+    if (talkSettings.style === 'scan') return talkScanPress();
+    talk.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+  screen.addEventListener('pointermove', (e) => {
+    const p = talk.pointers.get(e.pointerId);
+    if (p) { p.x = e.clientX; p.y = e.clientY; }
+  });
+  ['pointerup', 'pointercancel'].forEach(ev =>
+    window.addEventListener(ev, (e) => talk.pointers.delete(e.pointerId)));
+  screen.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // Bluetooth switches show up as a keyboard pressing Space or Enter
+  window.addEventListener('keydown', (e) => {
+    if (!talk.open || (e.code !== 'Space' && e.code !== 'Enter')) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (talk.phase === 'answered') repeatTalkAnswer();
+    else if (talkSettings.style === 'scan') talkScanPress();
+  });
+
+  onHold(document.getElementById('talkAgainBtn'), 700, askTalk);
+  onHold(document.getElementById('talkDoneBtn'), 700, closeTalk);
+  document.getElementById('talkWord').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addTalkWord(); }
+  });
+  showTalkSettings();
 }
 
 // Boot Application
 window.addEventListener('DOMContentLoaded', async () => {
   await initDB();
   await loadDataFromDB();
+  applyTileSize();
   applyTwoChoiceState();
   applySentenceBarState();
+  setUpLockButton();
+  setUpTalk();
   renderCategories();
   renderBoard();
+  loadGazeSettings();
   requestAnimationFrame(runGazeDwellLoop);
+  // Ask the browser not to clear his boards when the device runs low on space
+  navigator.storage?.persist?.();
 });
