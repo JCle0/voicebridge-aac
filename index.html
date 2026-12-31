@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <title>VoiceBridge AAC</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="icon-192.png" />
@@ -24,8 +27,14 @@
       --tile-emoji: 3.4rem;
       --tile-font: 1.3rem;
     }
-    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    [hidden] { display: none !important; }
+    input, textarea { user-select: text; -webkit-user-select: text; }
+    button, .tile, label { touch-action: manipulation; }
+    html { overscroll-behavior: none; }
     body {
+      overscroll-behavior: none; /* a swipe down must not reload the page */
+      padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right);
       margin: 0; font-family: system-ui, -apple-system, sans-serif;
       background: var(--bg); color: var(--text);
       display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
@@ -77,30 +86,23 @@
       pointer-events: none; transition: width 0.04s linear;
     }
 
-    /* Clean Top Control Bar */
+    /* Top bar: Talk, the boards, and the lock. Settings show only while unlocked. */
     .top-bar {
-      display: flex; flex-direction: column; gap: 8px;
-      padding: 8px 12px; background: var(--panel);
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      padding: 8px 12px; background: var(--panel); flex-shrink: 0;
       border-bottom: 2px solid #334155; z-index: 20;
     }
-    .top-row-controls {
-      display: flex; align-items: center; justify-content: space-between;
-      gap: 8px; overflow-x: auto; width: 100%;
-    }
-    .control-group {
-      display: flex; align-items: center; gap: 8px;
-    }
+    #lockBtn { margin-left: auto; }
 
     /* Toggleable Sentence Strip Row (Hidden by default) */
     .sentence-row {
-      display: none; align-items: center; gap: 8px; width: 100%;
-      padding-top: 4px;
+      display: none; align-items: center; gap: 8px; order: 2; flex: 1 0 100%; min-width: 0;
     }
     body.show-sentence .sentence-row {
       display: flex;
     }
     .sentence-strip {
-      flex: 1; display: flex; align-items: center; gap: 8px;
+      flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
       background: #090d16; border: 2px solid #334155; border-radius: 10px;
       padding: 6px 10px; min-height: 50px; overflow-x: auto;
     }
@@ -118,6 +120,8 @@
       color: #fff; white-space: nowrap; flex-shrink: 0;
       background: #475569;
     }
+    .action-btn:active, .talk-big:active, .talk-link:active, .cat-tab:active, .talk-pick:active { filter: brightness(1.3); }
+    .action-btn span { pointer-events: none; }
     .btn-speak { background: var(--green); height: 50px; padding: 0 16px; font-size: 1rem; }
     .btn-clear { background: var(--red); height: 50px; padding: 0 14px; font-size: 1rem; }
     .btn-gaze { background: #0284c7; }
@@ -128,9 +132,10 @@
     .btn-sentence.active { background: var(--accent); color: #0f172a; }
     .btn-lock.unlocked { background: var(--yellow); color: #000; }
 
-    /* Edit-Mode Top Bar Buttons */
-    #iotHubBtn, #syncBtn, #gazeBtn, #twoChoiceBtn, #sentenceToggleBtn, #sizeBtn { display: none; }
-    body.edit-mode :is(#iotHubBtn, #syncBtn, #gazeBtn, #twoChoiceBtn, #sentenceToggleBtn, #sizeBtn) { display: flex; }
+    /* Settings buttons */
+    #toolsBtn, #tools, #installBtn { display: none; }
+    body.edit-mode #tools { display: flex; flex-wrap: wrap; gap: 8px; }
+    .can-install #installBtn { display: flex; }
     .btn-talk { background: var(--green); color: #052e16; font-size: 1.05rem; padding: 0 20px; }
 
     /* Buttons that only work when held down fill up while pressed */
@@ -144,21 +149,17 @@
     }
     .btn-hub { background: var(--orange); color: #fff; }
 
-    /* Context Category Tabs */
+    /* Board tabs. The first one stays pinned, so the way home never scrolls away. */
     .category-bar {
-      display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-      background: #151f32; overflow-x: auto; flex-shrink: 0;
+      order: 1; flex: 1 0 100%; min-width: 0;
+      display: flex; align-items: center; gap: 8px;
+      overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
     }
-    .home-jump-btn {
-      padding: 10px 14px; border-radius: 10px; border: 2px solid var(--green);
-      background: rgba(34, 197, 94, 0.18); color: #fff;
-      font-size: 1rem; font-weight: 800; cursor: pointer; white-space: nowrap;
-      display: none; align-items: center; gap: 6px; flex-shrink: 0;
-    }
-    .home-jump-btn.visible { display: flex; }
+    .category-bar::-webkit-scrollbar { display: none; }
+    .category-bar .cat-tab:first-child { position: sticky; left: 0; z-index: 2; box-shadow: 8px 0 10px var(--panel); }
     .cat-tab {
-      padding: 10px 16px; border-radius: 10px; border: 2px solid #334155;
-      background: var(--panel); color: var(--text);
+      height: 42px; padding: 0 16px; border-radius: 10px; border: 2px solid #334155;
+      background: #0f172a; color: var(--text);
       font-size: 1rem; font-weight: 700; cursor: pointer; white-space: nowrap;
       display: flex; align-items: center; gap: 6px; flex-shrink: 0;
     }
@@ -171,11 +172,10 @@
       align-items: center; justify-content: center;
     }
     .cat-edit-btn { background: var(--yellow); color: #000; }
-    .cat-del-btn { background: var(--red); color: #fff; }
-    body.edit-mode .cat-icon-btn { display: inline-flex; }
+    body.edit-mode .cat-tab.active .cat-icon-btn { display: inline-flex; }
 
     .add-board-btn {
-      padding: 10px 14px; border-radius: 10px; border: 2px dashed var(--accent);
+      height: 42px; padding: 0 14px; border-radius: 10px; border: 2px dashed var(--accent);
       background: rgba(56, 189, 248, 0.1); color: var(--accent);
       font-size: 0.95rem; font-weight: 700; cursor: pointer; white-space: nowrap;
       display: none; flex-shrink: 0;
@@ -186,8 +186,12 @@
     .board-grid {
       flex: 1; display: grid;
       grid-template-columns: repeat(auto-fill, minmax(var(--tile-min), 1fr));
-      grid-auto-rows: max-content; gap: 14px; padding: 14px; overflow-y: auto;
+      grid-auto-rows: max-content; gap: 14px; padding: 14px; padding-bottom: calc(14px + env(safe-area-inset-bottom)); overflow-y: auto;
     }
+    .tile, .tile * { -webkit-touch-callout: none; -webkit-user-drag: none; }
+    .tile:focus-visible, button:focus-visible { outline: 4px solid #fff; outline-offset: 2px; }
+    /* Nothing to scroll, so a finger that slides a little is still a touch */
+    .board-grid.fits .tile { touch-action: none; }
 
     /* NEW: 2-Choice Split-Screen Mode Layout */
     body.two-choice-mode:not(.edit-mode) .board-grid {
@@ -216,7 +220,7 @@
     /* 2-Choice Pair Switcher Bar */
     #twoChoiceNav {
       display: none; align-items: center; justify-content: space-between;
-      gap: 12px; padding: 10px 16px; background: var(--panel);
+      gap: 12px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--panel);
       border-top: 2px solid #334155; flex-shrink: 0;
     }
     body.two-choice-mode:not(.edit-mode) #twoChoiceNav {
@@ -273,9 +277,17 @@
       font-weight: 900; font-size: 0.9rem; cursor: pointer; display: none; z-index: 5;
       box-shadow: 0 2px 6px rgba(0,0,0,0.4);
     }
-    .edit-badge { left: 6px; background: var(--yellow); color: #000; }
     .delete-badge { right: 6px; background: var(--red); color: #fff; }
     body.edit-mode .tile-badge { display: flex; align-items: center; justify-content: center; }
+
+    /* Changing tiles */
+    #editHint { display: none; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 14px; min-height: 44px; background: #422006; color: #fde68a; font-size: 0.92rem; font-weight: 700; flex-shrink: 0; }
+    body.edit-mode #editHint { display: flex; }
+    #editHint .action-btn { height: 40px; }
+    .move-badge { left: 6px; background: var(--accent); color: #0f172a; }
+    .tile.moving { background: #0c4a6e; border-style: dashed; }
+    body.moving-tile .tile:not(.moving) { box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.6); }
+    body.moving-tile .tile-badge { display: none; }
 
     .add-tile-card {
       border: 3px dashed #64748b; background: rgba(255,255,255,0.03);
@@ -285,11 +297,13 @@
 
     /* Toast Notification for Smart Home & Pager Triggers */
     #iotToast {
-      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      position: fixed; bottom: calc(20px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
       background: #0f172a; border: 2px solid var(--orange); color: #fff;
       padding: 10px 18px; border-radius: 12px; font-weight: 800; font-size: 0.95rem;
       box-shadow: 0 6px 20px rgba(0,0,0,0.7); z-index: 4000;
       display: none; align-items: center; gap: 8px;
+      pointer-events: none; /* a message must never swallow a touch meant for a tile */
+      width: max-content; max-width: 92vw;
     }
 
     /* Modals */
@@ -299,9 +313,10 @@
     }
     .modal-backdrop.open { display: flex; }
     .modal {
-      background: var(--panel); padding: 20px; border-radius: 16px;
+      --pad: 20px;
+      background: var(--panel); padding: var(--pad); border-radius: 16px;
       width: 92%; max-width: 520px; border: 2px solid #475569;
-      display: flex; flex-direction: column; gap: 11px; max-height: 92dvh; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 11px; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain;
     }
     .modal h2 { margin: 0 0 2px 0; font-size: 1.25rem; }
     .section-box {
@@ -313,8 +328,9 @@
     .field label { font-weight: 700; font-size: 0.86rem; color: #cbd5e1; }
     .field input, .field select {
       padding: 9px; border-radius: 8px; border: 1px solid #475569;
-      background: #0f172a; color: #fff; font-size: 0.95rem;
+      background: #0f172a; color: #fff; font-size: 1rem; width: 100%; min-width: 0; /* under 16px, iPhones zoom in */
     }
+    .field input[type=range] { padding: 0; height: 32px; }
     .rec-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     .btn-record {
       flex: 1; padding: 10px; border-radius: 8px; border: none;
@@ -331,7 +347,27 @@
     }
     .invert-row label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
     @keyframes pulse { 50% { opacity: 0.6; } }
-    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+    .modal-actions {
+      display: flex; justify-content: flex-end; align-items: center; gap: 10px;
+      position: sticky; bottom: calc(var(--pad) * -1); z-index: 2;
+      margin: auto calc(var(--pad) * -1) calc(var(--pad) * -1); padding: 12px var(--pad);
+      background: var(--panel); border-top: 1px solid #334155;
+    }
+    .btn-danger { background: #7f1d1d; color: #fecaca; margin-right: auto; }
+    .hint { font-size: 0.85rem; color: #94a3b8; line-height: 1.35; }
+    .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+    .action-btn:disabled { opacity: 0.4; }
+    .swatch { width: 40px; height: 40px; border-radius: 50%; border: 3px solid transparent; background: var(--c); cursor: pointer; color: #0b1120; font-size: 1.2rem; font-weight: 900; }
+    .swatch[aria-checked=true] { border-color: #fff; }
+    .swatch[aria-checked=true]::after { content: '✓'; }
+    #tilePreview { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; }
+    .check-line { display: flex; align-items: center; gap: 12px; min-height: 44px; font-weight: 700; color: #cbd5e1; cursor: pointer; }
+    .modal input[type=checkbox] { width: 22px; height: 22px; flex-shrink: 0; accent-color: var(--green); }
+    #toolsHead { display: none; }
+
+    .modal details > summary { cursor: pointer; font-weight: 700; color: var(--accent); padding: 8px 0; }
+    .modal details[open] { display: flex; flex-direction: column; gap: 11px; }
+    .modal details[open] > * + * { margin-top: 11px; }
 
     /* Bluey Character Fixation Calibration Screen */
     #calibrationOverlay {
@@ -384,30 +420,46 @@
 
     /* Talk mode: setting up a question */
     .talk-modal { max-width: 640px; }
-    .talk-modal .modal-actions {
-      position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px;
-      background: var(--panel); border-top: 1px solid #334155; z-index: 2;
-    }
     .talk-hint { margin: 0; color: #cbd5e1; font-size: 0.95rem; }
-    .talk-yesno {
-      min-height: 72px; border: none; border-radius: 14px; background: var(--green); color: #052e16;
-      font-size: 1.4rem; font-weight: 800; cursor: pointer;
+    .talk-view { display: flex; flex-direction: column; gap: 12px; flex: 1; }
+    .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .sheet-head h2 { margin: 0; flex: 1; }
+    .talk-big-row { display: flex; gap: 12px; }
+    .talk-big {
+      flex: 1; min-height: 96px; padding: 8px; border: none; border-radius: 16px; background: #0284c7; color: #fff;
+      font-size: 1.35rem; font-weight: 800; cursor: pointer;
     }
+    .talk-big.yes-no { background: var(--green); color: #052e16; }
+    .talk-link {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 14px;
+      border-radius: 12px; border: 1px solid #334155; background: #0f172a; color: #cbd5e1; font-size: 0.95rem; text-align: left; cursor: pointer;
+    }
+    .talk-link b { color: #fff; }
+    .talk-link::after { content: '›'; font-size: 1.4rem; color: #64748b; margin-left: auto; }
+    .talk-link span { flex: 0 0 auto; }
+    .how-card {
+      display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 14px;
+      border: 2px solid #334155; background: #0f172a; cursor: pointer;
+    }
+    .how-card:has(input:checked) { border-color: var(--green); background: #14321f; }
+    .how-card input { width: 22px; height: 22px; flex-shrink: 0; accent-color: var(--green); }
+    .how-card b { display: block; font-size: 1.05rem; }
+    .how-card span { color: #cbd5e1; font-size: 0.88rem; line-height: 1.3; }
+    .how-field { padding: 0 4px; }
     #talkRecent { display: none; flex-wrap: wrap; gap: 8px; }
     .talk-recent-btn {
       padding: 10px 14px; border-radius: 10px; border: 2px solid #475569; background: #0f172a;
       color: #fff; font-size: 0.95rem; font-weight: 700; cursor: pointer;
     }
-    #talkSlots { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+    #talkSlots { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-weight: 700; }
     .talk-slot {
-      flex: 1; min-width: 0; min-height: 52px; border-radius: 12px; border: 2px dashed #64748b; background: none;
-      color: #94a3b8; font-size: 1rem; font-weight: 700;
-      display: flex; align-items: center; justify-content: center; gap: 8px;
+      flex: 1; min-width: 0; height: 48px; padding: 0 6px; border-radius: 12px; border: 2px dashed #64748b; background: none;
+      color: #94a3b8; font-size: 0.9rem; font-weight: 700; line-height: 1.1; overflow: hidden;
+      display: flex; align-items: center; justify-content: center; gap: 6px;
     }
     .talk-slot.filled { border-style: solid; border-width: 3px; color: #fff; cursor: pointer; }
     #talkPicker {
       display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px;
-      max-height: 34dvh; overflow-y: auto; padding: 2px;
     }
     .talk-pick {
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
@@ -417,14 +469,10 @@
     .talk-pick.picked { border-color: var(--green); background: #14532d; }
     .talk-pick-visual { font-size: 1.7rem; line-height: 1; max-width: 44px; max-height: 36px; object-fit: contain; pointer-events: none; }
     .talk-photo-btn {
-      padding: 10px 12px; border-radius: 8px; border: 1px solid #64748b; background: #0f172a;
+      height: 42px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 8px; border: 1px solid #64748b; background: #0f172a;
       color: #cbd5e1; font-size: 0.9rem; font-weight: 700; cursor: pointer; white-space: nowrap;
     }
     .talk-photo-btn.has-photo { border-color: var(--green); color: #fff; }
-    .talk-settings summary { cursor: pointer; font-weight: 700; color: #cbd5e1; padding: 4px 0; }
-    .talk-settings[open] { display: flex; flex-direction: column; }
-    .talk-settings .field { margin-top: 10px; }
-    #talkWord, #tileLabel { user-select: text; -webkit-user-select: text; }
     #talkStartBtn:disabled { opacity: 0.4; cursor: default; }
 
     /* Talk mode: what the child sees */
@@ -433,7 +481,9 @@
       touch-action: none; overscroll-behavior: none;
     }
     #talkScreen.open { display: flex; }
-    .talk-bar { display: flex; justify-content: center; gap: 12px; padding: 8px; flex-shrink: 0; }
+    .talk-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px; padding: 8px; flex-shrink: 0; }
+    #talkNote { color: #94a3b8; font-size: 0.9rem; font-weight: 700; }
+    #talkNote:empty { display: none; }
     .talk-bar button {
       height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid #475569;
       background: #1e293b; color: #cbd5e1; font-size: 0.9rem; font-weight: 700;
@@ -456,11 +506,146 @@
     img.talk-choice-visual { min-height: 0; max-width: 100%; max-height: 68%; object-fit: contain; border-radius: 20px; }
     .talk-choice-label { font-size: clamp(2rem, 9vmin, 5.5rem); font-weight: 900; line-height: 1.05; text-align: center; overflow-wrap: anywhere; }
     .talk-choice.lit { border-color: #fff; background: #334155; }
-    .scan .talk-choice:not(.lit) { opacity: 0.35; }
-    .answered .talk-choice { opacity: 1; }
+    .scan .talk-choice { display: none; }
+    .scan .talk-choice.lit { display: flex; border-color: var(--choice-color); border-width: 22px; background: #1e293b; }
+    /* Looking: the two pictures sit at the far edges, so the eyes have farther to travel */
+    #talkChoices.look { flex-direction: row; justify-content: space-between; gap: 0; }
+    .look .talk-choice { flex: 0 0 31vw; }
+    .look.alone .talk-choice:not(.lit) { visibility: hidden; }
+    .look.alone .talk-choice.lit { animation: arrive 0.5s ease-out; }
+    .answered .look .talk-choice.chosen { flex: 1; }
+    .talk-choice.popped { background: var(--choice-color); transform: scale(1.06); transition: transform 0.25s ease-out; }
+    @keyframes arrive { from { transform: scale(0.7); opacity: 0; } }
+    #talkChoices.none { flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #94a3b8; font-size: 1.6rem; font-weight: 700; }
     .answered .talk-choice:not(.chosen) { display: none; }
-    .answered .talk-choice.chosen { background: #fff; border-width: 22px; color: #0b1120; }
+    .answered .talk-choice.chosen { display: flex; background: #fff; border-width: 22px; color: #0b1120; }
     @media (orientation: portrait) { #talkChoices { flex-direction: column; } }
+
+    /* Choice check */
+    #choiceCheckList { display: flex; flex-direction: column; gap: 10px; color: #cbd5e1; }
+    .check-row { display: flex; flex-direction: column; gap: 3px; padding: 12px; border-radius: 12px; background: #0f172a; border: 1px solid #334155; font-size: 0.92rem; }
+    .check-row b { font-size: 1.05rem; color: #fff; }
+    .check-row strong { margin-top: 4px; color: #fff; }
+    .check-row.choice strong { color: #4ade80; }
+    .check-row.place strong { color: #fbbf24; }
+
+    /* Teaching the camera */
+    #lookTeach { position: fixed; inset: 0; z-index: 3100; background: #0b1120; display: none; }
+    #lookTeach.open { display: block; }
+    #lookStar { position: absolute; top: 50%; transform: translateY(-50%); font-size: clamp(5rem, 24vmin, 13rem); line-height: 1; }
+    #lookStar { animation: twinkle 1.4s ease-in-out infinite; }
+    #lookStar.left { left: max(2vw, env(safe-area-inset-left)); }
+    #lookStar.right { right: max(2vw, env(safe-area-inset-right)); }
+    @keyframes twinkle { 50% { transform: translateY(-50%) scale(1.18); } }
+    @media (prefers-reduced-motion: reduce) { #lookStar, .calib-single-target { animation: none; } }
+    .look-panel {
+      position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(560px, 92vw);
+      display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center;
+    }
+    .look-panel h2 { margin: 0; font-size: 1.25rem; }
+    #lookStep, #lookResult { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
+    #lookHoldBtn {
+      position: relative; overflow: hidden; height: 64px; padding: 0 28px; border: none; border-radius: 14px;
+      background: #166534; color: #fff; font-size: 1.15rem; font-weight: 800; touch-action: none; cursor: pointer;
+    }
+    #lookHoldBtn::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--fill, 0) * 1%); background: var(--green); }
+    #lookHoldBtn span { position: relative; }
+    #lookHoldBtn:disabled { opacity: 0.4; }
+    body.look-teaching #camPreviewBox { display: block; z-index: 3150; top: 12px; bottom: auto; left: 50%; right: auto; transform: translateX(-50%); width: min(210px, 34vw); height: min(158px, 28vh); opacity: 1; }
+    #faceBox { display: none; position: absolute; border: 3px solid var(--green); border-radius: 10px; }
+    body.look-teaching #faceBox { display: block; }
+    #lookView { font-weight: 700; color: #e2e8f0; min-height: 1.3em; }
+
+    /* ---------- Small screens: phones ---------- */
+    @media (max-width: 700px), (max-height: 500px) {
+      body.edit-mode #toolsBtn { display: flex; }
+      body.edit-mode #tools { display: none; }
+      body.edit-mode.tools-open #tools {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; max-height: 100dvh; overflow-y: auto;
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 2100; padding: 18px;
+        padding-bottom: calc(18px + env(safe-area-inset-bottom));
+        background: var(--panel); border-radius: 20px 20px 0 0; border-top: 2px solid #475569;
+        box-shadow: 0 0 0 100vmax rgba(0,0,0,0.7);
+      }
+      #tools .action-btn { height: 54px; white-space: normal; line-height: 1.15; }
+      body.tools-open #toolsHead { display: flex; grid-column: 1 / -1; }
+      #toolsHead h2 { font-size: 1.2rem; }
+      #toolsHead .action-btn { height: 44px; }
+
+      /* Fingers need about 44 pixels */
+      .action-btn, .cat-tab, .add-board-btn { height: 44px; }
+      .field input, .field select { min-height: 46px; }
+      .field input[type=range] { height: 44px; min-height: 0; }
+      .btn-small-reset { min-height: 44px; }
+      .modal .modal-actions .action-btn { height: 48px !important; }
+      #toolsBtn { padding: 0 10px; }
+
+      /* The grown-up labels shrink to small icons, so the picture and word get the room */
+      body:not(.edit-mode) .tile-meta-row { left: auto; right: 7px; top: 5px; bottom: auto; gap: 3px; }
+      body:not(.edit-mode) .tile-pill { background: none; border: none; padding: 0; font-size: 0.75rem; opacity: 0.75; }
+      body:not(.edit-mode) .pill-text { display: none; }
+      .tile { padding: 10px 8px; }
+      body.edit-mode .tile { padding-bottom: 28px; }
+
+      .sentence-row { gap: 6px; }
+      .sentence-row .action-btn { width: 48px; height: 50px; padding: 0; font-size: 1.25rem; }
+
+      /* The whole board on one screen when there is room */
+      .board-grid.snug .tile { min-height: var(--snug-h); padding: 6px 8px; border-radius: 16px; }
+      .board-grid.snug .tile-visual { font-size: calc(var(--snug-h) * 0.38); max-height: calc(var(--snug-h) * 0.5); margin-bottom: 4px; }
+      .board-grid.snug .tile-label { font-size: clamp(1rem, calc(var(--snug-h) * 0.165), 1.25rem); }
+
+      /* Every window fills the screen, with one thing to scroll and its buttons always in reach */
+      .modal-backdrop { align-items: stretch; background: var(--panel); }
+      .modal, .talk-modal {
+        --pad: 14px;
+        width: 100%; max-width: none; max-height: none; border: none; border-radius: 0;
+        padding-top: max(var(--pad), env(safe-area-inset-top));
+        padding-left: max(var(--pad), env(safe-area-inset-left)); padding-right: max(var(--pad), env(safe-area-inset-right));
+      }
+      .modal-actions { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+      .board-grid { gap: 10px; padding: 10px; }
+      .wide-label { display: none; }
+      .tile-badge { width: 38px; height: 38px; }
+      .cat-icon-btn { width: 30px; height: 30px; }
+    }
+
+    /* Phone held upright: two choices stack, so each one is as wide as the screen.
+       With eye gaze they stay side by side, because left and right is easier to look at. */
+    @media (max-width: 700px) and (orientation: portrait) {
+      body.two-choice-mode:not(.edit-mode):not(.gaze-active) .board-grid { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; gap: 12px; padding: 12px; }
+      body.two-choice-mode:not(.edit-mode):not(.gaze-active) .tile-visual { font-size: min(34vw, 17dvh); max-height: 22dvh; }
+      body.two-choice-mode:not(.edit-mode):not(.gaze-active) .tile-label { font-size: 2.1rem; }
+    }
+
+    /* Phone held sideways: one slim bar, and tiles sized to fit whole rows */
+    @media (max-height: 500px) and (orientation: landscape) {
+      .top-bar { flex-wrap: nowrap; padding: 6px 10px; }
+      .category-bar { order: 0; flex: 1 1 0; }
+      body.show-sentence .top-bar { flex-wrap: wrap; }
+      .board-grid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--tile-min) * 0.8), 1fr)); }
+      .tile {
+        min-height: calc((100dvh - 92px) / var(--tile-rows, 2)); padding: 6px; border-radius: 14px;
+      }
+      #editHint { min-height: 0; padding: 3px 12px; font-size: 0.82rem; }
+      #editHint .action-btn { height: 34px; }
+      body.edit-mode .tile { padding-bottom: 24px; }
+      body.edit-mode .tile-visual { font-size: 9dvh; }
+      .tile-visual { font-size: min(var(--tile-emoji), 13dvh); margin-bottom: 4px; max-height: 15dvh; }
+      .tile-label { font-size: min(var(--tile-font), 6dvh); }
+      #twoChoiceNav { padding: 5px 12px calc(5px + env(safe-area-inset-bottom)); }
+      .pair-nav-btn { height: 42px; }
+      body.two-choice-mode:not(.edit-mode) .board-grid { padding: 8px 12px; gap: 12px; }
+      body.two-choice-mode:not(.edit-mode) .tile-visual { font-size: 26dvh; max-height: 34dvh; margin-bottom: 4px; }
+      .talk-big { min-height: 72px; }
+      .talk-bar { padding: 5px; }
+      .talk-bar button { height: 36px; }
+      .talk-choice { border-width: 7px; border-radius: 24px; }
+      #lookHoldBtn { height: 52px; }
+      .look-panel { bottom: 10px; gap: 6px; width: min(560px, 62vw); }
+      .look-panel h2 { font-size: 1.05rem; }
+      .look-panel .talk-hint { font-size: 0.85rem; }
+    }
 
     @keyframes targetBounce {
       0%, 100% { transform: translate(-50%, -50%) scale(1); }
@@ -474,67 +659,87 @@
   <div id="gazePointer"></div>
 
   <!-- Smart Home & Pager Feedback Toast -->
-  <div id="iotToast">⚡ Sending Command...</div>
+  <div id="iotToast" role="status"></div>
 
   <!-- Bottom-Right Camera Preview -->
   <div id="camPreviewBox">
     <video id="camVideo" autoplay playsinline muted></video>
+    <div id="faceBox" hidden></div>
     <div id="camStatusDot"></div>
   </div>
 
-  <!-- Sleek Top Bar -->
+  <!-- Top bar -->
   <div class="top-bar">
-    <div class="top-row-controls">
-      <div class="control-group">
-        <button id="talkBtn" class="action-btn btn-talk" onclick="openTalkSetup()">🗣️ Talk</button>
-        <button id="gazeBtn" class="action-btn btn-gaze" onclick="openGazeModal()">👁️ Gaze: OFF</button>
-        <button id="centerBtn" class="action-btn btn-center" onclick="quickCenterGaze()" title="Shortcut: Spacebar">🎯 Center</button>
-        <button id="twoChoiceBtn" class="action-btn btn-two-choice" onclick="toggleTwoChoiceMode()">⚖️ 2-Choice: OFF</button>
-        <button id="sentenceToggleBtn" class="action-btn btn-sentence" onclick="toggleSentenceBar()">💬 Sentence: OFF</button>
-      </div>
-      <div class="control-group">
-        <button id="sizeBtn" class="action-btn" onclick="cycleTileSize()">📐 Size</button>
-        <button id="iotHubBtn" class="action-btn btn-hub" onclick="openSmartHubModal()">💡 Smart Home & Pager</button>
-        <button id="syncBtn" class="action-btn" onclick="openSyncModal()">💾 Backup</button>
-        <button id="lockBtn" class="action-btn btn-lock">🔒 Hold to Unlock</button>
-      </div>
+    <button id="talkBtn" class="action-btn btn-talk" onclick="openTalkSetup()">🗣️ Talk</button>
+    <div id="categoryBar" class="category-bar"></div>
+    <button id="centerBtn" class="action-btn btn-center" onclick="quickCenterGaze()" title="Shortcut: Spacebar">🎯<span class="wide-label"> Center</span></button>
+    <div id="tools" onclick="closeTools()">
+      <div id="toolsHead" class="sheet-head"><h2>Settings</h2><button class="action-btn">Close</button></div>
+      <button id="gazeBtn" class="action-btn btn-gaze" onclick="openGazeModal()">👁️ Gaze: OFF</button>
+      <button id="twoChoiceBtn" class="action-btn btn-two-choice" onclick="toggleTwoChoiceMode()">⚖️ 2-Choice: OFF</button>
+      <button id="sentenceToggleBtn" class="action-btn btn-sentence" onclick="toggleSentenceBar()">💬 Sentence: OFF</button>
+      <button id="sizeBtn" class="action-btn" onclick="cycleTileSize(); event.stopPropagation()">📐 Size</button>
+      <button id="voiceBtn" class="action-btn" onclick="openVoiceModal()">🗣️ Voice</button>
+      <button id="awakeBtn" class="action-btn" onclick="toggleStayAwake(); event.stopPropagation()">☀️ Stay awake: OFF</button>
+      <button id="iotHubBtn" class="action-btn btn-hub" onclick="openSmartHubModal()">💡 Pager & Smart Home</button>
+      <button id="syncBtn" class="action-btn" onclick="openSyncModal()">💾 Backup</button>
+      <button id="installBtn" class="action-btn" onclick="installApp()">📲 Install App</button>
     </div>
+    <button id="toolsBtn" class="action-btn" onclick="openTools(); event.stopPropagation()">⚙️ Settings</button>
+    <button id="lockBtn" class="action-btn btn-lock" aria-label="Hold to open settings">🔒<span class="wide-label"> Hold to Unlock</span></button>
 
     <!-- Collapsible Sentence Strip (Only visible when 💬 Sentence: ON) -->
     <div id="sentenceRow" class="sentence-row">
       <div id="sentenceStrip" class="sentence-strip"></div>
-      <button class="action-btn btn-speak dwell-target" onclick="speakStrip()">🔊 Speak All</button>
-      <button class="action-btn btn-clear dwell-target" onclick="clearStrip()">✖ Clear</button>
+      <button class="action-btn btn-speak dwell-target" onclick="speakStrip()" aria-label="Speak all">🔊<span class="wide-label"> Speak All</span></button>
+      <button class="action-btn dwell-target" style="height:50px;" onclick="undoStrip()" aria-label="Take off the last word">⌫</button>
+      <button class="action-btn btn-clear dwell-target" onclick="clearStrip()" aria-label="Clear the sentence">✖<span class="wide-label"> Clear</span></button>
     </div>
   </div>
 
-  <!-- Dynamic Context Boards Bar -->
-  <div id="categoryBar" class="category-bar"></div>
+  <!-- Shown only while unlocked -->
+  <div id="editHint">
+    <span id="editHintText"></span>
+    <button id="moveCancelBtn" class="action-btn" onclick="cancelMove()" hidden>Cancel</button>
+  </div>
 
   <!-- Main Communication Grid -->
   <div id="boardGrid" class="board-grid"></div>
 
   <!-- NEW: 2-Choice Split-Screen Pair Navigation Bar -->
   <div id="twoChoiceNav">
-    <button class="pair-nav-btn dwell-target" onclick="stepTwoChoicePair(-1)">⏮️ Previous 2</button>
+    <button class="pair-nav-btn dwell-target" onclick="stepTwoChoicePair(-1)">‹ Back</button>
     <span id="pairIndicator">Pair 1 of 3</span>
-    <button class="pair-nav-btn dwell-target" onclick="stepTwoChoicePair(1)">⏭️ Next 2 Choices</button>
+    <button class="pair-nav-btn dwell-target" onclick="stepTwoChoicePair(1)">Next ›</button>
   </div>
 
-  <!-- Talk Mode: set up a question -->
+  <!-- Talk Mode: set up a question, in three short screens -->
   <div id="talkSetup" class="modal-backdrop">
     <div class="modal talk-modal">
-      <h2>🗣️ Ask a question</h2>
-      <p class="talk-hint">Ask it out loud, then hold the screen where your child can reach it.</p>
-      <button class="talk-yesno" onclick="startTalk(yesNoChoices())">Yes or No</button>
-      <div id="talkRecent"></div>
-      <div class="section-box">
-        <h3>Or offer two choices</h3>
-        <div id="talkSlots"></div>
-        <div id="talkPicker"></div>
-        <div class="rec-row">
-          <div class="field" style="flex:1; min-width:90px;">
-            <input type="text" id="talkWord" placeholder="Or type a word" aria-label="Type a choice" maxlength="40" />
+
+      <section id="talkAsk" class="talk-view">
+        <div class="sheet-head">
+          <h2>Ask a question</h2>
+          <button class="action-btn" onclick="leaveTalk()">Close</button>
+        </div>
+        <p class="talk-hint">Ask it out loud, then show them the screen.</p>
+        <div class="talk-big-row">
+          <button class="talk-big yes-no" onclick="startTalk(yesNoChoices())">Yes or No</button>
+          <button class="talk-big" onclick="showTalkView('talkPick')">Two choices</button>
+        </div>
+        <div id="talkRecent"></div>
+        <button class="talk-link" onclick="showTalkView('talkHow')"><span>How they answer:</span> <b id="talkStyleNow"></b></button>
+        <button class="talk-link" onclick="openChoiceCheck()"><span>Choice check:</span> <b>is it a real choice?</b></button>
+      </section>
+
+      <section id="talkPick" class="talk-view" hidden>
+        <div class="sheet-head">
+          <button class="action-btn" onclick="showTalkView('talkAsk')">‹ Back</button>
+          <h2>Pick two</h2>
+        </div>
+        <div class="rec-row" style="flex-wrap:nowrap;">
+          <div class="field" style="flex:1; min-width:0;">
+            <input type="text" id="talkWord" placeholder="Find or type a word" aria-label="Find a tile or type a choice" maxlength="40" enterkeyhint="done" oninput="renderTalkPicker()" />
           </div>
           <label id="talkPhotoLabel" class="talk-photo-btn">
             <span id="talkPhotoText">📷 Photo</span>
@@ -542,31 +747,85 @@
           </label>
           <button class="action-btn" onclick="addTalkWord()">Add</button>
         </div>
-      </div>
-      <details class="talk-settings">
-        <summary>How they answer: <span id="talkStyleNow">touch a side</span></summary>
-        <div class="field">
-          <label for="talkStyleSelect">Answer by</label>
-          <select id="talkStyleSelect" onchange="saveTalkSettings()">
-            <option value="touch">Touching a side of the screen</option>
-            <option value="scan">One big button (choices take turns, any touch picks)</option>
-          </select>
+        <div id="talkPicker"></div>
+        <div class="modal-actions">
+          <div id="talkSlots"></div>
+          <button id="talkStartBtn" class="action-btn btn-speak" style="height:48px;" onclick="startTalk([...talkPicks])" disabled>Show</button>
         </div>
-        <div class="field" id="talkHoldField">
+      </section>
+
+      <section id="talkHow" class="talk-view" hidden>
+        <div class="sheet-head">
+          <button class="action-btn" onclick="showTalkView('talkAsk')">‹ Back</button>
+          <h2>How they answer</h2>
+        </div>
+        <label class="how-card">
+          <input type="radio" name="talkStyle" value="scan" onchange="saveTalkSettings()" />
+          <div><b>One at a time</b><span>Each choice fills the screen. A touch anywhere, or a switch, picks it.</span></div>
+        </label>
+        <div class="field how-field" id="talkScanField">
+          <label for="talkScanSlider">Time on each choice: <span id="talkScanVal"></span></label>
+          <input type="range" id="talkScanSlider" min="2000" max="12000" step="500" oninput="saveTalkSettings()" />
+        </div>
+        <label class="how-card">
+          <input type="radio" name="talkStyle" value="look" onchange="saveTalkSettings()" />
+          <div><b>Looking</b><span>The camera sees which side they look at or turn toward.</span></div>
+        </label>
+        <div class="field how-field" id="talkLookField">
+          <span id="lookTaught" class="talk-hint"></span>
+          <div class="rec-row">
+            <button type="button" class="action-btn btn-gaze" onclick="openLookTeach()">Teach the camera</button>
+            <button type="button" id="lookPracticeBtn" class="action-btn" onclick="startPractice()">Practice</button>
+          </div>
+          <label for="talkLookSlider">Looking time needed: <span id="talkLookVal"></span></label>
+          <input type="range" id="talkLookSlider" min="500" max="5000" step="250" oninput="saveTalkSettings()" />
+        </div>
+        <label class="how-card">
+          <input type="radio" name="talkStyle" value="touch" onchange="saveTalkSettings()" />
+          <div><b>Touching a side</b><span>Both choices show, and they touch one.</span></div>
+        </label>
+        <div class="field how-field" id="talkHoldField">
           <label for="talkHoldSlider">Touch time needed: <span id="talkHoldVal"></span></label>
           <input type="range" id="talkHoldSlider" min="0" max="2000" step="100" oninput="saveTalkSettings()" />
         </div>
-        <div class="field" id="talkScanField">
-          <label for="talkScanSlider">Time on each choice: <span id="talkScanVal"></span></label>
-          <input type="range" id="talkScanSlider" min="1500" max="8000" step="500" oninput="saveTalkSettings()" />
-        </div>
         <div class="invert-row">
           <label><input type="checkbox" id="talkReadCheck" onchange="saveTalkSettings()" /> Say the choices out loud</label>
+          <label><input type="checkbox" id="talkSwapCheck" onchange="saveTalkSettings()" /> Swap places each time (Yes and No stay put)</label>
         </div>
-      </details>
+      </section>
+    </div>
+  </div>
+
+  <!-- Choice check: is it the thing, or just the easy side? -->
+  <div id="choiceCheck" class="modal-backdrop">
+    <div class="modal talk-modal">
+      <h2>📊 Choice check</h2>
+      <p class="talk-hint">Offer something your child loves and something they don't care about, about 10 times over a few days. The app trades their places. If the loved one keeps winning, that is a real choice. If one place keeps winning, it is reach or habit.</p>
+      <div id="choiceCheckList"></div>
+      <p class="talk-hint" style="font-size:0.82rem;">This is a guide, not a test. It is worth showing to a speech therapist.</p>
       <div class="modal-actions">
-        <button class="action-btn" onclick="closeTalkSetup()">Close</button>
-        <button id="talkStartBtn" class="action-btn btn-speak" style="height:42px;" onclick="startTalk([...talkPicks])" disabled>Show choices</button>
+        <button class="action-btn" onclick="clearChoiceCheck()">Erase answers</button>
+        <button class="action-btn btn-speak" style="height:42px;" onclick="closeChoiceCheck()">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Teaching the camera what left and right look like for this child -->
+  <div id="lookTeach">
+    <div id="lookStar">⭐</div>
+    <div class="look-panel">
+      <div id="lookView"></div>
+      <h2 id="lookTitle"></h2>
+      <p id="lookHint" class="talk-hint"></p>
+      <div id="lookStep">
+        <button id="lookHoldBtn"><span>Hold while they look</span></button>
+        <button class="action-btn" onclick="closeLookTeach()">Cancel</button>
+      </div>
+      <div id="lookResult" hidden>
+        <button class="action-btn" onclick="closeLookTeach()">Back</button>
+        <button class="action-btn" onclick="startLookSteps()">Teach again</button>
+        <button id="lookTryBtn" class="action-btn btn-gaze" onclick="startPractice()">Practice</button>
+        <button id="lookUseBtn" class="action-btn btn-speak" style="height:42px;" onclick="useLookTeach()">Use it</button>
       </div>
     </div>
   </div>
@@ -575,6 +834,7 @@
   <div id="talkScreen">
     <div class="talk-bar">
       <button id="talkAgainBtn">Hold: ask again</button>
+      <span id="talkNote"></span>
       <button id="talkDoneBtn">Hold: new question</button>
     </div>
     <div id="talkChoices"></div>
@@ -583,25 +843,47 @@
   <!-- Add / Edit Tile Modal (With Board Jump, Family Pager & Smart Home Controls) -->
   <div id="tileModal" class="modal-backdrop">
     <div class="modal">
-      <h2 id="tileModalTitle">Add Communication Tile</h2>
+      <h2 id="tileModalTitle">Add Tile</h2>
       <div class="field">
-        <label>Word or Phrase (Spoken & Shown)</label>
-        <input type="text" id="tileLabel" placeholder="e.g., Need Help / Hungry" />
+        <label for="tileLabel">Word or phrase</label>
+        <input type="text" id="tileLabel" placeholder="e.g., Need Help / Hungry" autocapitalize="words" enterkeyhint="done" />
       </div>
       <div class="rec-row">
         <div class="field" style="flex:1;">
-          <label>Board / Category</label>
+          <label>Board</label>
           <select id="tileCategorySelect"></select>
         </div>
         <div class="field" style="width:95px;">
-          <label>Emoji Icon</label>
-          <input type="text" id="tileEmoji" placeholder="💧" value="⭐" />
+          <label>Emoji</label>
+          <input type="text" id="tileEmoji" placeholder="💧" value="⭐" onfocus="this.select()" />
         </div>
       </div>
 
+      <div class="rec-row">
+        <label id="tilePhotoLabel" class="talk-photo-btn">📷 Photo
+          <input type="file" id="tileImage" accept="image/*" hidden onchange="updateModalMediaStatus()" />
+        </label>
+        <button type="button" id="clearImageBtn" class="btn-small-reset" style="display:none;" onclick="clearTilePhoto()">Use emoji</button>
+        <img id="tilePreview" alt="Your photo" hidden />
+        <span id="imgStatus" class="hint"></span>
+      </div>
+      <div class="rec-row">
+        <button type="button" id="recordBtn" class="btn-record" style="flex:0 0 auto; height:42px; padding:0 16px;" onclick="toggleRecording()">🎙️ Record</button>
+        <button type="button" class="action-btn" onclick="hearTile()">▶ Listen</button>
+        <button type="button" id="clearAudioBtn" class="btn-small-reset" style="display:none;" onclick="clearTileAudio()">Remove</button>
+        <span id="recStatus" class="hint"></span>
+      </div>
+      <div class="field">
+        <label>Border color</label>
+        <input type="hidden" id="tileColor" value="#38bdf8" />
+        <div id="tileSwatches" class="swatches" role="radiogroup" aria-label="Border color"></div>
+      </div>
+
+      <details id="tileExtras">
+        <summary>More: jump, pager, lights and TV</summary>
       <!-- Dynamic Board Navigation + Family Phone Pager Checkbox -->
       <div class="section-box">
-        <h3>📂 Board Jump & 📲 Family Phone Pager</h3>
+        <h3>📂 Board jump and 📲 pager</h3>
         <div class="field">
           <label>After speaking this tile, automatically switch to:</label>
           <select id="tileTargetBoardSelect">
@@ -611,14 +893,14 @@
         <div class="invert-row" style="padding-top:6px;">
           <label style="color:#f9a8d4; font-weight:800;">
             <input type="checkbox" id="tileSendPageCheck" />
-            📲 Also send instant Push Alert to Mom/Dad's Phone when pressed!
+            📲 Also page a parent's phone
           </label>
         </div>
       </div>
 
       <!-- Smart Home / Environmental Control (Hue & Smart TV) -->
       <div class="section-box">
-        <h3>💡 Smart Home / Environment Action (Optional)</h3>
+        <h3>💡 Lights, TV and more</h3>
         <div class="field">
           <label>Device Action When Pressed</label>
           <select id="tileIotType" onchange="updateIotFieldsUI()">
@@ -685,7 +967,7 @@
             </div>
             <div class="field" style="flex:1;">
               <label>TV IP (or uses Default)</label>
-              <input type="text" id="rokuCustomIp" placeholder="Uses Smart Home Hub IP" />
+              <input type="text" id="rokuCustomIp" placeholder="Uses the main TV" inputmode="decimal" />
             </div>
           </div>
         </div>
@@ -703,7 +985,7 @@
             </div>
             <div class="field" style="flex:1;">
               <label>Full Local or Webhook URL</label>
-              <input type="text" id="webhookUrl" placeholder="http://192.168.1.50:8123/api/webhook/..." />
+              <input type="text" id="webhookUrl" inputmode="url" autocapitalize="none" placeholder="http://192.168.1.50:8123/api/webhook/..." />
             </div>
           </div>
           <div class="field">
@@ -712,41 +994,12 @@
           </div>
         </div>
       </div>
-
-      <div class="field">
-        <label>Custom Photo (Optional - overrides Emoji)</label>
-        <div class="rec-row">
-          <input type="file" id="tileImage" accept="image/*" style="flex:1;" />
-          <button type="button" id="clearImageBtn" class="btn-small-reset" style="display:none;" onclick="clearTilePhoto()">Use Emoji</button>
-        </div>
-        <span id="imgStatus" style="font-size:0.82rem; color:#94a3b8;">Using Emoji icon</span>
-      </div>
-      <div class="rec-row">
-        <div class="field" style="flex:1;">
-          <label>Border Color</label>
-          <select id="tileColor">
-            <option value="#22c55e">Green (Yes / Go)</option>
-            <option value="#38bdf8">Blue (Needs / Water)</option>
-            <option value="#eab308">Yellow (Food / Play)</option>
-            <option value="#ef4444">Red (Stop / Help)</option>
-            <option value="#a855f7">Purple (Shows / Fun)</option>
-            <option value="#f97316">Orange (Smart Home)</option>
-            <option value="#ec4899">Pink (Family Pager)</option>
-          </select>
-        </div>
-        <div class="field" style="flex:1.2;">
-          <label>Custom Voice Recording</label>
-          <div class="rec-row">
-            <button type="button" id="recordBtn" class="btn-record" onclick="toggleRecording()">🎙️ Record</button>
-            <button type="button" id="clearAudioBtn" class="btn-small-reset" style="display:none;" onclick="clearTileAudio()">Reset</button>
-          </div>
-        </div>
-      </div>
-      <span id="recStatus" style="font-size:0.82rem; color:#94a3b8;">Using Default TTS Voice</span>
+      </details>
 
       <div class="modal-actions">
+        <button id="tileDeleteBtn" class="action-btn btn-danger" onclick="deleteEditingTile()">Delete</button>
         <button class="action-btn" onclick="closeTileModal()">Cancel</button>
-        <button class="action-btn btn-speak" style="height:42px;" onclick="saveNewTile()">Save Tile</button>
+        <button class="action-btn btn-speak" style="height:42px;" onclick="saveNewTile()">Save</button>
       </div>
     </div>
   </div>
@@ -754,58 +1007,56 @@
   <!-- Smart Home & Family Phone Pager Setup Modal -->
   <div id="smartHubModal" class="modal-backdrop">
     <div class="modal">
-      <h2>📲 Family Pager & 💡 Smart Home Setup</h2>
+      <h2>Pager and smart home</h2>
 
       <!-- NEW: Family Phone Pager (ntfy.sh) Setup -->
       <div class="section-box" style="border-color: var(--pink);">
-        <h3 style="color: #f9a8d4;">1. 📲 Family Phone Pager (Instant Push Alerts)</h3>
+        <h3 style="color: #f9a8d4;">📲 Family pager</h3>
         <span style="font-size:0.82rem; color:#cbd5e1; line-height:1.35;">
           Get a notification on your Android phone or iPhone whenever your child presses <b>Help Me</b>, <b>Page Mom &amp; Dad</b>, or any tile you mark with 📲.
         </span>
-        <div class="rec-row">
-          <div class="field" style="flex:1;">
-            <label>Your Secret Family Pager Channel (ntfy.sh)</label>
-            <input type="text" id="hubPagerTopic" placeholder="vb-xxxx-xxxx-xxxx" />
-          </div>
-          <button class="action-btn" style="margin-top:18px; background:var(--pink);" onclick="sendTestPage()">🔔 Test Alert</button>
+        <div class="field">
+          <label for="hubPagerTopic">Your private channel name</label>
+          <input type="text" id="hubPagerTopic" placeholder="vb-xxxx-xxxx-xxxx" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" />
         </div>
-        <span style="font-size:0.78rem; color:#94a3b8; line-height:1.35;">
-          <b>How to receive on your phone (takes 20 seconds, no account needed):</b><br/>
+        <div class="rec-row">
+          <button class="action-btn" style="flex:1; background:var(--pink); color:#2b0616;" onclick="sendTestPage()">🔔 Send a test</button>
+          <button class="action-btn" style="flex:1;" onclick="sharePagerTopic()">📤 Share the name</button>
+        </div>
+        <span class="hint">
+          <b>On the phone that should get alerts:</b><br/>
           1. Install the free <b>ntfy</b> app from Google Play or the App Store.<br/>
-          2. Open <b>ntfy</b>, tap <b>+</b>, and type the exact Channel name shown above!<br/>
-          <b>Keep the name private.</b> Anyone who has it can read the alerts.
-          <button type="button" class="btn-small-reset" style="padding:4px 8px;" onclick="newPagerTopic()">Make a new channel name</button><br/>
-          Alerts need internet on both devices and can arrive late, so do not use this as an emergency alarm.
+          2. Open it, tap <b>+</b>, and enter the channel name above.<br/>
+          3. Come back here and tap <b>Send a test</b>.
         </span>
+        <span class="hint"><b>Share the name only with family.</b> Anyone who has it can read the alerts. Alerts need internet on both devices and can arrive late, so do not use this as an emergency alarm.</span>
+        <button type="button" class="btn-small-reset" onclick="newPagerTopic()">Make a new channel name</button>
       </div>
 
       <div class="section-box">
-        <h3>2. 💡 Philips Hue Bridge Setup (Local Wi-Fi)</h3>
-        <div class="rec-row">
-          <div class="field" style="flex:1;">
-            <label>Hue Bridge IP Address</label>
-            <input type="text" id="hubHueIp" placeholder="e.g., 192.168.1.100" />
-          </div>
-          <button class="action-btn" style="margin-top:18px; background:#0284c7;" onclick="discoverHueBridge()">🔍 Auto-Find IP</button>
-        </div>
+        <h3>💡 Philips Hue lights</h3>
         <div class="field">
-          <label>Hue Local API Key (Auto-filled when paired)</label>
-          <input type="text" id="hubHueKey" placeholder="Press physical bridge button, then click Pair below" />
+          <label for="hubHueIp">Bridge address</label>
+          <input type="text" id="hubHueIp" placeholder="e.g., 192.168.1.100" inputmode="decimal" autocomplete="off" />
         </div>
         <div class="rec-row">
-          <button class="action-btn btn-speak" style="flex:1; height:42px;" onclick="pairHueBridge()">
-            🔗 Step 1: Press Bridge Button, Then Click Here to Pair
-          </button>
-          <button class="action-btn" style="height:42px;" onclick="listHueLights()">📋 View Light IDs</button>
+          <button class="action-btn" style="flex:1; background:#0284c7;" onclick="discoverHueBridge()">1. Find bridge</button>
+          <button class="action-btn btn-speak" style="flex:1; height:44px; font-size:0.9rem;" onclick="pairHueBridge()">2. Pair</button>
         </div>
+        <span class="hint">Press the round button on top of the bridge just before you tap Pair.</span>
+        <div class="field">
+          <label for="hubHueKey">Key (fills in by itself when paired)</label>
+          <input type="text" id="hubHueKey" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false" />
+        </div>
+        <button class="action-btn" onclick="listHueLights()">Show my light numbers</button>
         <div id="huePairStatus" style="font-size:0.83rem; color:#94a3b8; max-height:110px; overflow-y:auto;"></div>
       </div>
 
       <div class="section-box">
-        <h3>3. 📺 Smart TV / Roku Default IP</h3>
+        <h3>📺 Roku TV</h3>
         <div class="field">
-          <label>Living Room / Bedroom Roku TV IP Address</label>
-          <input type="text" id="hubRokuIp" placeholder="e.g., 192.168.1.125" />
+          <label for="hubRokuIp">TV address</label>
+          <input type="text" id="hubRokuIp" placeholder="e.g., 192.168.1.125" inputmode="decimal" autocomplete="off" />
         </div>
         <span style="font-size:0.78rem; color:#94a3b8;">
           Find on TV under: <b>Settings &gt; Network &gt; About</b> (Enable "Control by mobile apps" under System &gt; Advanced system settings).
@@ -814,7 +1065,7 @@
 
       <div class="modal-actions">
         <button class="action-btn" onclick="closeSmartHubModal()">Close</button>
-        <button class="action-btn btn-speak" style="height:42px;" onclick="saveSmartHubSettings()">Save Settings</button>
+        <button class="action-btn btn-speak" style="height:42px;" onclick="saveSmartHubSettings()">Save</button>
       </div>
     </div>
   </div>
@@ -822,37 +1073,53 @@
   <!-- Eye Tracking & Dwell Settings Modal -->
   <div id="gazeModal" class="modal-backdrop">
     <div class="modal">
-      <h2>👁️ Mobile & PC Eye Gaze Setup</h2>
+      <h2>👁️ Eye gaze for the full board</h2>
+      <p class="talk-hint">This moves a dot over the tiles. For two choices, Talk with "Looking" is easier and steadier.</p>
       <div class="field">
-        <label>Tracking Style</label>
+        <label>Tracking</label>
         <select id="gazeModeSelect">
-          <option value="off">OFF (Standard Touch / Click Only)</option>
-          <option value="webcam">Blended Eye + Natural Head Turn (Recommended)</option>
-          <option value="eyes">High-Gain Pure Eye Gaze (Head Still on Phone)</option>
-          <option value="head">Nose / Head Laser Pointer (100% Pinpoint Control)</option>
-          <option value="cursor">External Eye Tracker / Cursor (Beam / Mouse)</option>
+          <option value="off">Off (touch only)</option>
+          <option value="webcam">Eyes and head together (recommended)</option>
+          <option value="eyes">Eyes only (head held still)</option>
+          <option value="head">Head only (turn to point)</option>
+          <option value="cursor">A separate eye tracker or mouse</option>
         </select>
       </div>
       <div class="field">
-        <label>Magnetic Tile Snap (Locks dot onto tiles on small screens)</label>
+        <label>Looking time to pick a tile: <span id="dwellTimeVal">1.1</span> seconds</label>
+        <input type="range" id="dwellTimeSlider" min="400" max="2500" step="100" value="1100"
+               oninput="document.getElementById('dwellTimeVal').textContent = (this.value/1000).toFixed(1)" />
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="action-btn btn-gaze" style="flex:1; height:46px;" onclick="startCalibration(true)">
+          🐾 Calibrate (automatic)
+        </button>
+        <button class="action-btn" style="flex:1; height:46px; background:#0284c7;" onclick="startCalibration(false)">
+          🐾 Calibrate (with button)
+        </button>
+      </div>
+      <details>
+        <summary>Fine tuning</summary>
+      <div class="field">
+        <label>Pull toward tiles</label>
         <select id="snapSelect">
-          <option value="medium">Medium Gravity (Recommended)</option>
-          <option value="strong">Strong Gravity (Locks Strongly to Tile Centers)</option>
-          <option value="off">Off (Raw Unassisted Cursor)</option>
+          <option value="medium">Medium (recommended)</option>
+          <option value="strong">Strong</option>
+          <option value="off">Off</option>
         </select>
       </div>
       <div class="field">
-        <label>Horizontal (Left/Right) Sensitivity: <span id="sensXVal">7</span></label>
+        <label>Left and right movement: <span id="sensXVal">7</span></label>
         <input type="range" id="sensXSlider" min="1" max="15" step="1" value="7"
                oninput="document.getElementById('sensXVal').textContent = this.value" />
       </div>
       <div class="field">
-        <label>Vertical (Up/Down) Sensitivity: <span id="sensYVal">9</span></label>
+        <label>Up and down movement: <span id="sensYVal">9</span></label>
         <input type="range" id="sensYSlider" min="1" max="15" step="1" value="9"
                oninput="document.getElementById('sensYVal').textContent = this.value" />
       </div>
       <div class="field">
-        <label>1€ Filter Stabilization: <span id="smoothVal">6</span></label>
+        <label>Steadiness: <span id="smoothVal">6</span></label>
         <input type="range" id="smoothingSlider" min="1" max="9" step="1" value="6"
                oninput="document.getElementById('smoothVal').textContent = this.value" />
       </div>
@@ -863,11 +1130,6 @@
           <option value="steady">Strict (for steady eyes)</option>
         </select>
       </div>
-      <div class="field">
-        <label>Dwell Hold Time: <span id="dwellTimeVal">1.1</span> seconds</label>
-        <input type="range" id="dwellTimeSlider" min="400" max="2500" step="100" value="1100"
-               oninput="document.getElementById('dwellTimeVal').textContent = (this.value/1000).toFixed(1)" />
-      </div>
       <div class="invert-row">
         <label><input type="checkbox" id="invertXCheck" /> Flip Left/Right</label>
         <label><input type="checkbox" id="invertYCheck" /> Flip Up/Down</label>
@@ -876,17 +1138,10 @@
           <option value="hidden">Hide Cam</option>
         </select>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="action-btn btn-gaze" style="flex:1; height:46px;" onclick="startCalibration(true)">
-          🐾 Bluey Auto-Lock Calibrate
-        </button>
-        <button class="action-btn" style="flex:1; height:46px; background:#0284c7;" onclick="startCalibration(false)">
-          🐾 Bluey Button Calibrate
-        </button>
-      </div>
+      </details>
       <div class="modal-actions">
         <button class="action-btn" onclick="closeGazeModal()">Close</button>
-        <button class="action-btn btn-speak" style="height:42px;" onclick="applyGazeSettings()">Apply & Activate</button>
+        <button class="action-btn btn-speak" style="height:42px;" onclick="applyGazeSettings()">Turn on</button>
       </div>
     </div>
   </div>
@@ -902,21 +1157,72 @@
       <button class="action-btn" style="background:var(--red);" onclick="finishCalibration()">Exit</button>
     </div>
     <div id="calibTargetContainer"></div>
-    <button id="bottomCaptureBtn">🐾 Tap Here (or Spacebar) While Looking!</button>
+    <button id="bottomCaptureBtn">🐾 Tap while they look</button>
+  </div>
+
+  <!-- Voice -->
+  <div id="voiceModal" class="modal-backdrop">
+    <div class="modal">
+      <h2>Voice</h2>
+      <p class="talk-hint">Used for every tile that does not have your own recording. The choices come from this device.</p>
+      <div class="field">
+        <label for="voiceSelect">Voice</label>
+        <select id="voiceSelect" onchange="saveVoice(); tryVoice()"></select>
+      </div>
+      <div class="field">
+        <label for="voiceRate">Speed: <span id="voiceRateVal"></span></label>
+        <input type="range" id="voiceRate" min="0.5" max="1.4" step="0.05" oninput="saveVoice()" onchange="tryVoice()" />
+      </div>
+      <div class="field">
+        <label for="voicePitch">Pitch: <span id="voicePitchVal"></span></label>
+        <input type="range" id="voicePitch" min="0.6" max="1.8" step="0.1" oninput="saveVoice()" onchange="tryVoice()" />
+      </div>
+      <span class="hint">A higher pitch sounds more like a child. Some voices ignore it.</span>
+      <div class="modal-actions">
+        <button class="action-btn" onclick="tryVoice()">▶ Listen</button>
+        <button class="action-btn btn-speak" style="height:42px;" onclick="closeVoiceModal()">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add or change a board -->
+  <div id="boardModal" class="modal-backdrop">
+    <div class="modal">
+      <h2 id="boardModalTitle"></h2>
+      <div class="field">
+        <label for="boardName">Name</label>
+        <input type="text" id="boardName" maxlength="40" autocapitalize="words" enterkeyhint="done" />
+      </div>
+      <div id="boardMoveRow" class="field">
+        <label>Place in the row</label>
+        <div class="rec-row">
+          <button id="boardLeftBtn" class="action-btn" style="flex:1;" onclick="moveBoard(-1)">‹ Move left</button>
+          <button id="boardRightBtn" class="action-btn" style="flex:1;" onclick="moveBoard(1)">Move right ›</button>
+        </div>
+        <span id="boardPlace" class="hint"></span>
+      </div>
+      <div class="modal-actions">
+        <button id="boardDeleteBtn" class="action-btn btn-danger" onclick="deleteEditingBoard()">Delete</button>
+        <button class="action-btn" onclick="closeBoardModal()">Cancel</button>
+        <button class="action-btn btn-speak" style="height:42px;" onclick="saveBoardModal()">Save</button>
+      </div>
+    </div>
   </div>
 
   <!-- Backup / Multi-Device Sync Modal -->
   <div id="syncModal" class="modal-backdrop">
     <div class="modal">
-      <h2>Multi-Device Backup & Sync</h2>
+      <h2>Backup</h2>
       <p style="margin:0; font-size:0.95rem; color:#cbd5e1;">
-        Export all custom boards, photos, smart home tiles, and recorded voice clips to a single file or import onto another device.
+        Everything lives only on this device. Save a backup so the boards, photos and recordings are safe if it is lost or replaced.
+        You can open the same file on another device to copy the boards there.
         The file includes your pager channel and light key, so keep it private.
       </p>
-      <button class="action-btn btn-speak" style="justify-content:center;" onclick="exportBoardData()">⬇️ Export All Boards & Tiles (.json)</button>
+      <button class="action-btn btn-speak" style="justify-content:center;" onclick="exportBoardData()">⬇️ Save a backup</button>
+      <span id="lastBackup" class="hint"></span>
       <div class="field" style="margin-top:8px;">
-        <label>⬆️ Import Backup File (.json)</label>
-        <input type="file" accept=".json" onchange="importBoardData(event)" />
+        <label for="importFile">Restore from a backup file</label>
+        <input type="file" id="importFile" accept=".json,application/json" onchange="importBoardData(event)" />
       </div>
       <div class="modal-actions">
         <button class="action-btn" onclick="closeSyncModal()">Close</button>
@@ -924,11 +1230,11 @@
     </div>
   </div>
 
-  <!-- Cache-busted v13 script -->
-  <script src="app.js?v=13"></script>
+  <!-- Cache-busted v16 script -->
+  <script src="app.js?v=16"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js?v=13').then(reg => reg.update()).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=16').then(reg => reg.update()).catch(() => {});
     }
   </script>
 </body>
